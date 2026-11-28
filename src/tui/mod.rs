@@ -153,7 +153,7 @@ pub struct Options {
 
 /// The toast text for an available lmdeck update.
 fn update_toast(v: &str) -> String {
-    format!("update available: v{v} — run cargo install lmdeck or brew upgrade lmdeck")
+    format!("update available: v{v} — run lmdeck update")
 }
 
 enum Msg {

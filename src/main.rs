@@ -187,6 +187,16 @@ enum Cmd {
         #[arg(long, env = "LMDECK_TOKEN", hide_env_values = true)]
         token: Option<String>,
     },
+    /// Update this build to the newest release, through the channel it came from
+    /// (Homebrew, cargo, or the release installer).
+    Update {
+        /// Only report whether a newer release exists.
+        #[arg(long)]
+        check: bool,
+        /// Update even when this build is already the newest release.
+        #[arg(long)]
+        force: bool,
+    },
     /// Write a default config file.
     Init {
         /// Where model weights live (default ~/models).
@@ -591,6 +601,7 @@ fn run(cli: Cli) -> Result<()> {
         Some(Cmd::Engine { cmd }) => engine_cmd(&ctx, cmd),
         Some(Cmd::Harness { cmd }) => harness_cmd(&ctx, cmd),
         Some(Cmd::Safeagents { cmd }) => safeagents_cmd(&ctx, cmd),
+        Some(Cmd::Update { check, force }) => self_update(&ctx, check, force),
         Some(Cmd::Init { models_dir, force }) => init(ctx, models_dir, force),
         Some(Cmd::Setup) => {
             if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
@@ -1143,15 +1154,58 @@ fn tui(ctx: Ctx, a: TuiArgs) -> Result<()> {
 /// One dim line on stderr when a newer lmdeck release exists — read from the
 /// cached check when it is fresh, else fetched once a day. Never touches
 /// stdout, so it cannot corrupt `--json` output.
+/// `lmdeck update`: fetch the newest release now, then replace this build
+/// through the channel it came from. `--check` reports without changing
+/// anything; `--force` reinstalls the current release too.
+fn self_update(ctx: &Ctx, check: bool, force: bool) -> Result<()> {
+    let current = env!("CARGO_PKG_VERSION");
+    let latest = lmdeck::selfupdate::latest(&ctx.paths)
+        .with_context(|| format!("asking {} for the latest release", env!("CARGO_PKG_REPOSITORY")))?;
+    if !force && !lmdeck::selfupdate::newer_than(&latest, current) {
+        println!("{} lmdeck {current} is the newest release", green("✓"));
+        return Ok(());
+    }
+    let exe = std::env::current_exe().context("locating this lmdeck binary")?;
+    let exe = exe.canonicalize().unwrap_or(exe);
+    let channel = lmdeck::selfupdate::channel(&exe);
+    if check {
+        println!(
+            "{} lmdeck {current} → v{latest} available ({}, {}); run `lmdeck update`",
+            yellow("⬆"),
+            channel.label(),
+            dim(&exe.display().to_string())
+        );
+        return Ok(());
+    }
+    println!(
+        "{} lmdeck {current} → v{latest} ({}, {}); this can take a minute",
+        bold("updating"),
+        channel.label(),
+        dim(&exe.display().to_string())
+    );
+    lmdeck::selfupdate::install(channel, &latest, &exe)?;
+    match Command::new(&exe).arg("--version").output() {
+        Ok(o) if o.status.success() => {
+            let now = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            println!("{} {now}", green("✓"));
+            if !now.ends_with(&latest) {
+                eprintln!(
+                    "{} {} still reports {now}, not v{latest}: another lmdeck earlier in PATH?",
+                    yellow("warning:"),
+                    exe.display()
+                );
+            }
+        }
+        _ => println!("{} lmdeck v{latest} installed at {}", green("✓"), exe.display()),
+    }
+    Ok(())
+}
+
 fn print_update_notice(ctx: &Ctx) {
     let Some(v) = lmdeck::selfupdate::latest_if_newer(&ctx.paths, env!("CARGO_PKG_VERSION"), true) else {
         return;
     };
-    eprintln!(
-        "{} {}",
-        yellow("⬆ new lmdeck version available"),
-        dim(&format!("v{v} — run cargo install lmdeck or brew upgrade lmdeck"))
-    );
+    eprintln!("{} {}", yellow("⬆ new lmdeck version available"), dim(&format!("v{v} — run lmdeck update")));
 }
 
 // ───────────────────────────── theme ─────────────────────────────

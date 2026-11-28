@@ -45,6 +45,12 @@ cargo binstall lmdeck        # prebuilt release binary instead of a compile
 `cargo binstall` needs [cargo-binstall](https://github.com/cargo-bins/cargo-binstall)
 installed first.
 
+`lmdeck update` upgrades an installed build from whichever channel it came
+from: Homebrew for a tap formula, `cargo install --locked` for a cargo install,
+and the release installer (writing to the binary's own directory, else
+`~/.local/bin`) otherwise. `--check` only reports, `--force` re-runs the
+channel even when the build is current.
+
 Homebrew (macOS or Linux):
 
 ```sh
@@ -211,8 +217,8 @@ Quitting leaves servers running.
 On startup the deck asks GitHub for the latest lmdeck release (cached for 6
 hours, silently offline). When a newer version exists, an `⬆ vX` pill appears
 in the status bar, a toast reports how to upgrade, and the plain CLI prints the
-same one-line notice on stderr instead (JSON output is never touched):
-`cargo install lmdeck`, `brew upgrade lmdeck`, or the newest `install.sh`.
+same one-line notice on stderr instead (JSON output is never touched), pointing
+at `lmdeck update`.
 
 | key | action |
 |---|---|
@@ -646,6 +652,7 @@ on.
 | `lmdeck theme list` / `set <name>` / `show [name]` / `sync-omarchy` / `reset` | Lists, saves or inspects the colour theme used by the TUI and the web dashboard (see [Themes](#themes)). |
 | `lmdeck host add <name> <url> [--token T] [--no-check]` / `list [--json]` / `remove <name>` / `sync [--dry-run]` | Manages the other machines to watch (see below). `add` checks the host answers unless `--no-check`; `list` polls every host once; `sync` pushes the full host list (with tokens, read over ssh when missing) to every host's hosts.toml, adding or updating only. `lmdeck setup` runs it too. |
 | `lmdeck harness [list]` / `sync` / `enable <name>` / `disable <name>` / `hub on` / `hub off` | Agent harnesses (OpenCode, omp, Grok, pi, Hermes) lmdeck keeps pointed at served models; `hub on` makes this machine the one that pushes every host's models to every host; see [Harness sync](#harness-sync). |
+| `lmdeck update [--check] [--force]` | Fetches the newest release now and replaces this build through the channel it came from (Homebrew tap, `cargo install`, or the release installer); `--check` only reports. |
 | `lmdeck safeagents [status]` / `on` / `off` | Puts a safeagents tool-call guard in front of every served model (one loopback proxy per lane) and points the harness configs at it; `on`/`off` sync immediately, `status` shows the mode, port range and running proxies; see [safeagents guard](#safeagents-guard). |
 | `lmdeck serve [--host H] [-p PORT] [--token T]` | Serves the web dashboard and JSON API. The default is `127.0.0.1:7979`. Off loopback every `/api` route but `/api/health` needs the token (reads too), and a state-changing request from a non-loopback peer without a configured token is refused with 403. Token: `--token`, `LMDECK_TOKEN`, or `[serve] token_env`. |
 
