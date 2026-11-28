@@ -385,6 +385,7 @@ fn tabs_help_theme_and_quit() {
     assert_eq!(a.tab, Tab::Deck);
     a.on_key(key('7'));
     assert_eq!(a.tab, Tab::Guards);
+    assert_eq!(a.on_key(key('s')), Action::ToggleGuard, "s turns the guard on/off on the Guards tab");
     a.on_key(key('1'));
     assert_eq!(a.tab, Tab::Deck);
     a.on_key(key('?'));

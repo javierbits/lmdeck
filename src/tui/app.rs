@@ -111,6 +111,8 @@ pub enum Action {
     },
     /// Persist this theme (a slug) as the config's `theme`.
     SaveTheme(String),
+    /// Turn the safeagents guard on/off and sync the harnesses.
+    ToggleGuard,
 }
 
 #[derive(Debug, Clone)]
@@ -146,8 +148,10 @@ pub struct App {
     /// This machine first, then every `hosts.toml` entry.
     pub hosts: Vec<HostView>,
     pub host_cursor: usize,
-    /// Whether `[safeagents] enabled` (the Guards tab's empty state).
+    /// Whether `[safeagents] enabled` (the Guards tab's empty state and `s`).
     pub safeagents: bool,
+    /// `[safeagents] log_only`: flagged calls are journaled, not blocked.
+    pub safeagents_log_only: bool,
     /// The Guards tab: journal entries, newest first, refreshed off-thread.
     pub guards: Vec<crate::safeagents::Call>,
     pub guards_cursor: usize,
@@ -201,6 +205,7 @@ impl Default for App {
             hosts: vec![],
             host_cursor: 0,
             safeagents: false,
+            safeagents_log_only: false,
             guards: vec![],
             guards_cursor: 0,
             theme_cursor: 0,
@@ -533,6 +538,7 @@ impl App {
             KeyCode::PageUp => step(-10),
             KeyCode::Home | KeyCode::Char('g') => step(-n),
             KeyCode::End | KeyCode::Char('G') => step(n),
+            KeyCode::Char('s') => return Some(Action::ToggleGuard),
             _ => return None,
         }
         Some(Action::None)

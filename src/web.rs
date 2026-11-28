@@ -1154,17 +1154,9 @@ fn post_more(st: &State, req: Request, api: &str, body: &str) -> Option<Request>
                                 "message": "installed safeagents — turn the guard on to point the harnesses at it"}))
                         }
                         "on" | "off" => {
-                            let mut sa = deck.cfg.safeagents.clone();
-                            sa.enabled = verb == "on";
-                            sa.options()?;
-                            if sa.enabled && !crate::safeagents::installed() {
-                                anyhow::bail!("safeagents is not installed — install it first");
-                            }
-                            crate::config::Config::save_safeagents(&deck.paths, &sa)?;
-                            let cfg = crate::config::Config { safeagents: sa, ..deck.cfg.clone() };
-                            let note = crate::harness::sync_note(&deck.paths, &cfg);
+                            let message = crate::safeagents::set_enabled(&deck.paths, &deck.cfg, verb == "on")?;
                             st.reload()?;
-                            Ok(json!({"ok": true, "message": format!("safeagents {verb}{note}")}))
+                            Ok(json!({"ok": true, "message": message}))
                         }
                         other => anyhow::bail!("unknown safeagents action '{other}' (install, on, off)"),
                     }

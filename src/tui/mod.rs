@@ -194,6 +194,7 @@ fn initial_app(opts: &Options, deck: &Deck) -> Result<App> {
     let p = crate::theme::resolve(opts.theme.as_deref(), deck.cfg.theme.as_deref())?;
     app.theme = theme::by_name(p.slug).unwrap_or(0);
     app.safeagents = deck.cfg.safeagents.enabled;
+    app.safeagents_log_only = deck.cfg.safeagents.log_only;
     app.guards = crate::safeagents::calls(&deck.paths);
     if opts.picker {
         app.open_theme_picker();
@@ -289,6 +290,10 @@ pub fn run(deck: Deck, opts: Options) -> Result<()> {
                     Msg::Snapshot(s) => app.set_snapshot(*s),
                     Msg::Done { name, result } => {
                         app.busy.retain(|n| *n != name);
+                        if name == "safeagents" && result.is_err() {
+                            // The toggle failed: the config kept its old value.
+                            app.safeagents = !app.safeagents;
+                        }
                         match result {
                             Ok(t) => app.notify(t, Level::Ok),
                             Err(e) => app.notify(e, Level::Fail),
@@ -370,6 +375,15 @@ pub fn run(deck: Deck, opts: Options) -> Result<()> {
                 Action::Refresh => {
                     app.notify("re-probing engines…", Level::Ok);
                     let _ = work_tx.send(Work::Refresh { inventory: true });
+                    continue;
+                }
+                Action::ToggleGuard => {
+                    let on = !app.safeagents;
+                    app.safeagents = on;
+                    app.notify(format!("safeagents guard {}…", if on { "on" } else { "off" }), Level::Ok);
+                    spawn_job(&deck, &msg_tx, &work_tx, "safeagents".into(), move |d| {
+                        crate::safeagents::set_enabled(&d.paths, &d.cfg, on)
+                    });
                     continue;
                 }
                 Action::SaveTheme(slug) => {

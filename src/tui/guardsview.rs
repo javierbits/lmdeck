@@ -19,28 +19,71 @@ use crate::util::{human_duration, now_secs};
 /// How many trailing conversation lines the detail pane shows.
 const TASK_TAIL: usize = 14;
 
+/// Lines the "guard is off" explainer takes above the journal.
+const OFF_BANNER: u16 = 8;
+
 pub fn draw_guards(f: &mut Frame, app: &App, area: Rect) {
     let t = app.theme();
+    let mut body = area;
+    if !app.safeagents {
+        let [note, rest] = Layout::vertical([Constraint::Length(OFF_BANNER), Constraint::Min(4)]).areas(area);
+        draw_off(f, app, note);
+        body = rest;
+    }
     if app.guards.is_empty() {
         let msg = if app.safeagents {
-            "no flagged calls yet — safeagents journals only the calls it did not simply pass"
+            "guard on — nothing flagged yet\n\nevery call is reviewed; only the ones that did not simply pass are kept here"
         } else {
-            "safeagents is off — `lmdeck safeagents on` puts a guard in front of every served model"
+            "no calls journaled yet"
         };
-        f.render_widget(Paragraph::new(Span::styled(msg, Style::new().fg(t.muted))).alignment(Alignment::Center), area);
-        return;
-    }
-    if area.width < 70 {
         f.render_widget(
-            Paragraph::new(Span::styled("the guard journal needs a wider terminal", Style::new().fg(t.muted)))
-                .alignment(Alignment::Center),
-            area,
+            Paragraph::new(Text::from(
+                msg.lines().map(|l| Line::from(Span::styled(l, Style::new().fg(t.muted)))).collect::<Vec<Line>>(),
+            ))
+            .alignment(Alignment::Center),
+            body,
         );
         return;
     }
-    let [list, detail] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(area);
+    if body.width < 70 {
+        f.render_widget(
+            Paragraph::new(Span::styled("the guard journal needs a wider terminal", Style::new().fg(t.muted)))
+                .alignment(Alignment::Center),
+            body,
+        );
+        return;
+    }
+    let [list, detail] = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(body);
     draw_list(f, app, list);
     draw_detail(f, app, detail);
+}
+
+/// What the guard does and how to turn it on, shown while it is off — the
+/// journal of an earlier session may still be below.
+fn draw_off(f: &mut Frame, app: &App, area: Rect) {
+    let t = app.theme();
+    let block = panel(title("⚑", "Guards", Some("off".to_string()), t), t, false);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if inner.height < 3 {
+        return;
+    }
+    let lines = vec![
+        Line::from(vec![
+            Span::styled("guard off", Style::new().fg(t.warn).add_modifier(Modifier::BOLD)),
+            Span::styled(" — your agent CLIs talk to the model servers directly, so nothing reviews their tool calls.", Style::new().fg(t.muted)),
+        ]),
+        Line::from(Span::styled(
+            "safeagents sits between a harness and every served model and checks each tool call before the model's answer acts on it: an undeclared tool, a host the conversation never mentioned, an atif-scan finding. log-only journals them; otherwise they are blocked before they run.",
+            Style::new().fg(t.muted),
+        )),
+        Line::from(vec![
+            Span::styled("press ", Style::new().fg(t.dim)),
+            Span::styled("s", Style::new().fg(t.accent).add_modifier(Modifier::BOLD)),
+            Span::styled(" (or run `lmdeck safeagents on`) to put one loopback proxy in front of every served model; the harness entries point at it instead.", Style::new().fg(t.dim)),
+        ]),
+    ];
+    f.render_widget(Paragraph::new(Text::from(lines)).wrap(Wrap { trim: true }), inner);
 }
 
 fn verdict_color(verdict: &str, t: &crate::tui::theme::Theme) -> Color {
@@ -93,10 +136,15 @@ fn draw_list(f: &mut Frame, app: &App, area: Rect) {
             "⚑",
             "Guards",
             Some(format!(
-                "{} call(s) · {} · {}",
+                "{} call(s) · guard {}",
                 app.guards.len(),
-                if app.safeagents { "guarding" } else { "off" },
-                "safeagents"
+                if !app.safeagents {
+                    "off"
+                } else if app.safeagents_log_only {
+                    "on · log-only"
+                } else {
+                    "on · enforce"
+                }
             )),
             t,
         ),

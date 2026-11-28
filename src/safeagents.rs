@@ -300,6 +300,22 @@ pub fn apply(paths: &Paths, cfg: &Config, lanes: &[Lane]) -> Applied {
     }
 }
 
+/// Saves `[safeagents] enabled` and syncs the harnesses now: what
+/// `lmdeck safeagents on|off`, the TUI's `s` key on the Guards tab and the
+/// dashboard button do. Returns the summary line.
+pub fn set_enabled(paths: &Paths, cfg: &Config, enabled: bool) -> Result<String> {
+    let mut sa = cfg.safeagents.clone();
+    sa.enabled = enabled;
+    sa.options()?;
+    if enabled && !installed() {
+        bail!("safeagents is not installed — install it first (`lmdeck safeagents on` offers the installer)");
+    }
+    crate::config::Config::save_safeagents(paths, &sa)?;
+    let synced = crate::config::Config { safeagents: sa, ..cfg.clone() };
+    let note = crate::harness::sync_note(paths, &synced);
+    Ok(format!("safeagents {}{note}", if enabled { "on" } else { "off" }))
+}
+
 /// Stops the proxies lmdeck started that are not in `keep` (an id is only
 /// trusted while its record still names the same upstream and listen address).
 pub fn prune(paths: &Paths, keep: &[u32]) -> Result<()> {

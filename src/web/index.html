@@ -436,7 +436,9 @@ try { const c = JSON.parse(localStorage.getItem("lmdeck-theme") || "null");
 </section>
 
 <section class="pane hidden" id="pane-guards">
-  <div class="panelhead"><h2>Guards</h2><span class="muted small" id="gmeta"></span><div class="grow"></div><span class="dim small">safeagents · only the calls the guard did not simply pass</span></div>
+  <div class="panelhead"><h2>Guards</h2><span class="muted small" id="gmeta"></span><div class="grow"></div>
+    <span class="dim small">safeagents · only the calls the guard did not simply pass</span>
+    <button class="btn" id="gtoggle">Turn guard on</button></div>
   <div class="panelnote" id="gnote"></div>
   <div class="guardgrid">
     <div class="box"><h4>Flagged calls</h4><div id="glist"></div></div>
@@ -1751,10 +1753,12 @@ function guardLane(c){
 function renderGuards(){
   const g = st.guards || {calls:[], enabled:false, log_only:false}, calls = g.calls || [];
   guardSel = Math.min(guardSel, Math.max(0, calls.length - 1));
-  $("#gmeta").textContent = `${calls.length} call(s) · ${g.enabled ? "guarding" : "off"} · ${g.log_only ? "log-only" : "enforce"}`;
+  $("#gmeta").textContent = `${g.enabled ? "on" : "off"} · ${g.log_only ? "log-only" : "enforce"} · ${calls.length} call(s)`;
   $("#gnote").textContent = g.enabled
-    ? "safeagents reviews every call and keeps only the ones it did not simply pass. The lane is the loopback proxy a harness dialed; the model and the end of the conversation say who made the call."
-    : "safeagents is off. `lmdeck safeagents on` puts a guard in front of every served model.";
+    ? "The guard is on: every tool call a harness sends is reviewed before the model's answer acts on it — an undeclared tool, a host the conversation never mentioned, an atif-scan finding. log-only journals them; enforce blocks them. The lane is the loopback proxy a harness dialed; the model and the end of the conversation say who made the call."
+    : "The guard is off: harness entries point straight at the model servers, so nothing reviews tool calls. Turn it on to put one loopback proxy in front of every served model — safeagents then blocks (or, in log-only, journals) undeclared tools, hosts the conversation never mentioned, and atif-scan findings, and the calls it caught appear here.";
+  $("#gtoggle").textContent = g.enabled ? "Turn guard off" : "Turn guard on";
+  $("#gtoggle").classList.toggle("primary", !g.enabled);
   $("#glist").innerHTML = calls.map((c, i) => `<div class="gcall${i === guardSel ? " on" : ""}" data-i="${i}">
       <span class="gv ${esc(c.verdict || "")}">${esc((c.verdict || "").toUpperCase())}</span>
       <span class="dim">${esc(guardWhen(c.time))}</span>
@@ -1771,6 +1775,13 @@ function renderGuards(){
   $("#gargs").textContent = c ? JSON.stringify(c.arguments, null, 2) : "";
   $("#gtask").textContent = c ? (c.task || "").split("\n").filter(l => l.trim()).slice(-12).join("\n") : "";
 }
+$("#gtoggle").onclick = async e => {
+  const b = e.currentTarget, verb = (st.guards && st.guards.enabled) ? "off" : "on";
+  b.disabled = true; b.textContent = verb === "on" ? "turning on…" : "turning off…";
+  try { const j = await api("safeagents/" + verb, {method:"POST", body:"{}"}); toast(j.message); await refreshGuards(); }
+  catch (err) { toast(err.message, false); }
+  finally { b.disabled = false; }
+};
 $("#glist").addEventListener("click", e => {
   const r = e.target.closest(".gcall"); if (!r) return;
   guardSel = +r.dataset.i; renderGuards();

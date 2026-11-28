@@ -884,8 +884,6 @@ fn safeagents_toggle(ctx: &Ctx, on: bool) -> Result<()> {
              https://raw.githubusercontent.com/huggingface/safeagents/main/scripts/install.sh | sh)"
         );
     }
-    Config::save_safeagents(&ctx.paths, &sa)?;
-    let cfg = Config { safeagents: sa.clone(), ..ctx.cfg.clone() };
     println!(
         "{} safeagents {}: harness configs get {} (ports {})",
         green("✓"),
@@ -893,11 +891,7 @@ fn safeagents_toggle(ctx: &Ctx, on: bool) -> Result<()> {
         if on { "a proxy per served model" } else { "the model servers' own URLs" },
         safeagents_ports(&sa)
     );
-    let report = lmdeck::hub::Hub::new(&ctx.paths, &cfg).sync();
-    if report.synced.is_empty() {
-        println!("{}", dim("harness sync is off (LMDECK_NO_SYNC, or no harness enabled)"));
-    }
-    print_sync_report(&report);
+    println!("{} {}", dim("sync:"), lmdeck::safeagents::set_enabled(&ctx.paths, &ctx.cfg, on)?);
     for p in lmdeck::safeagents::running(&ctx.paths) {
         println!("{}", dim(&format!("· 127.0.0.1:{} -> {} (id {})", p.listen, p.upstream, p.id)));
     }

@@ -364,8 +364,10 @@ Flagged calls are journaled per lane in
 `~/.local/state/lmdeck/safeagents/<port>.jsonl` (the shared
 `~/.safeagents/calls.jsonl` from hand-run proxies is read too), with the tool
 arguments and the conversation they came from. `lmdeck safeagents status`
-lists the lanes; the **Guards** tab in the TUI and the dashboard shows each
-call with its model, lane, the harnesses that dial it and the full arguments;
+lists the lanes; the **Guards** tab in the TUI (`s` turns the guard on/off)
+and the dashboard (a button) shows whether the guard is on, what it checks,
+and each call with its model, lane, the harnesses that dial it and the full
+arguments;
 `safeagents inspect` shows the per-lane journals. lmdeck remembers the proxies
 it started in `~/.local/state/lmdeck/safeagents.json` and never stops a proxy
 it did not start.
@@ -432,11 +434,12 @@ lmdeck serve --host 0.0.0.0 --token "$(openssl rand -hex 16)"   # see the warnin
 - **Stats**: token usage recorded from engine counters (opt-in via
   `[stats] record = true`, see [Usage statistics](#usage-statistics)) as an
   activity calendar, per-model totals and the selected fleet's hourly profile.
-- **Guards**: the safeagents journal — every call the guard did not simply pass,
-  with the model, the lane it came through (which loopback proxy → which
-  model server), which harnesses dial that lane, the tool arguments and the
-  end of the conversation. Reads `GET /api/guards`; see
-  [safeagents guard](#safeagents-guard).
+- **Guards**: whether the safeagents guard is on (and whether it journals or
+  blocks), what it checks, a button to turn it on or off, and the journal —
+  every call the guard did not simply pass, with the model, the lane it came
+  through (which loopback proxy → which model server), which harnesses dial
+  that lane, the tool arguments and the end of the conversation. Reads
+  `GET /api/guards`; see [safeagents guard](#safeagents-guard).
 - **Weights**: which host holds which checkpoint (`lmdeck weights`).
 - **Sources**: add, re-fetch and remove recipe sources (`lmdeck source …`).
 - **Hosts**: one card per host (memory, temperature, power, tok/s, sparklines,
