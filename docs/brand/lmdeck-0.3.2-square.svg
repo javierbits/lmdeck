@@ -4,8 +4,8 @@
 <radialGradient id="glowA" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#faa968" stop-opacity=".20"/><stop offset="1" stop-color="#faa968" stop-opacity="0"/></radialGradient>
 <radialGradient id="glowB" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#2a6b78" stop-opacity=".45"/><stop offset="1" stop-color="#2a6b78" stop-opacity="0"/></radialGradient>
 </defs>
-<rect width="1024" height="1024" rx="48" fill="url(#card)"/>
-<rect x="1.5" y="1.5" width="1021" height="1021" rx="46.5" fill="none" stroke="#134e5a" stroke-width="3"/>
+<rect width="1024" height="1024" fill="url(#card)"/>
+<rect x="1.5" y="1.5" width="1021" height="1021" fill="none" stroke="#134e5a" stroke-width="3"/>
 <circle cx="850" cy="200" r="300" fill="url(#glowA)"/>
 <circle cx="120" cy="900" r="280" fill="url(#glowB)"/>
 
