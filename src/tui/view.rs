@@ -42,6 +42,7 @@ pub fn draw(f: &mut Frame, app: &App) {
             Tab::Machine => draw_machine(f, app, s, body),
             Tab::Sources => draw_sources(f, app, s, body),
             Tab::Stats => crate::tui::statsview::draw_stats(f, app, body),
+            Tab::Guards => crate::tui::guardsview::draw_guards(f, app, body),
         },
     }
     draw_status(f, app, status);
@@ -297,6 +298,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         ],
         _ if app.tab == Tab::Topology => vec![("tab", "view"), ("r", "refresh"), ("?", "help"), ("q", "quit")],
         _ if app.tab == Tab::Stats => vec![("←→", "day"), ("↑↓", "week"), ("G", "today"), ("?", "help"), ("q", "quit")],
+        _ if app.tab == Tab::Guards => vec![("↑↓", "call"), ("?", "help"), ("q", "quit")],
         _ if app.tab == Tab::Deck => {
             let mut h = vec![("↵", "start/stop"), ("s", "switch"), ("o", "run on…"), ("p", "pull"), ("l", "logs")];
             h.push(("F", if app.grouped { "flat" } else { "group by family" }));

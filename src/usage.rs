@@ -307,15 +307,23 @@ pub fn weekday(day: i64) -> usize {
 /// The local date and hour now (`localtime_r`, so DST and the machine's zone
 /// apply). Falls back to UTC if the C library refuses.
 pub fn local_day_hour(secs: u64) -> (i64, u8) {
+    let (day, hour, _) = local_parts(secs);
+    (day, hour)
+}
+
+/// The local date, hour and minute for `secs`, for timestamps shown to a
+/// person (the Guards tab, journal rows). Falls back to UTC if the C library
+/// refuses.
+pub fn local_parts(secs: u64) -> (i64, u8, u8) {
     // SAFETY: localtime_r fills a caller-owned tm from a time_t; no globals.
     unsafe {
         let t = secs as libc::time_t;
         let mut tm: libc::tm = std::mem::zeroed();
         if libc::localtime_r(&t, &mut tm).is_null() {
-            return ((secs / 86_400) as i64, ((secs / 3600) % 24) as u8);
+            return ((secs / 86_400) as i64, ((secs / 3600) % 24) as u8, ((secs / 60) % 60) as u8);
         }
         let day = days_from_civil(tm.tm_year as i64 + 1900, (tm.tm_mon + 1) as u32, tm.tm_mday as u32);
-        (day, tm.tm_hour.clamp(0, 23) as u8)
+        (day, tm.tm_hour.clamp(0, 23) as u8, tm.tm_min.clamp(0, 59) as u8)
     }
 }
 

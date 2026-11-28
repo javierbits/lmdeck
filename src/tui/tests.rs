@@ -380,6 +380,12 @@ fn tabs_help_theme_and_quit() {
     a.on_key(code(KeyCode::Tab));
     assert_eq!(a.tab, Tab::Stats);
     a.on_key(code(KeyCode::Tab));
+    assert_eq!(a.tab, Tab::Guards);
+    a.on_key(code(KeyCode::Tab));
+    assert_eq!(a.tab, Tab::Deck);
+    a.on_key(key('7'));
+    assert_eq!(a.tab, Tab::Guards);
+    a.on_key(key('1'));
     assert_eq!(a.tab, Tab::Deck);
     a.on_key(key('?'));
     assert_eq!(a.mode, Mode::Help);

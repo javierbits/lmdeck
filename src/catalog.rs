@@ -44,6 +44,8 @@ pub const BUILTIN_RECIPES: &[(&str, &str)] = &[
         include_str!("../recipes/deepseek-v4.1-flash-1017-2x-spark-tensorfold.toml"),
     ),
     ("glm-5.3-flash-2x-spark-tensorfold.toml", include_str!("../recipes/glm-5.3-flash-2x-spark-tensorfold.toml")),
+    ("nemotron-3-diarization.toml", include_str!("../recipes/nemotron-3-diarization.toml")),
+    ("moss-transcribe-diarize.toml", include_str!("../recipes/moss-transcribe-diarize.toml")),
 ];
 
 /// The first-run wizard's menu: built-in recipe name and the one-line
@@ -58,6 +60,8 @@ pub const STARTER_RECIPES: &[(&str, &str)] = &[
     ("qwen3.8-flash-next-spark-tensorfold", "FP4 vision+text, 262K context, 1 Spark"),
     ("deepseek-v4.1-flash-1017-2x-spark-tensorfold", "EXL3, vision, 1M context, 2 Sparks"),
     ("glm-5.3-flash-2x-spark-tensorfold", "EXL3, vision, 1M context, 2 Sparks"),
+    ("nemotron-3-diarization", "8-speaker diarization, not a chat model"),
+    ("moss-transcribe-diarize", "long-form transcription + diarization, not a chat model"),
 ];
 
 pub fn builtin() -> Vec<Found> {

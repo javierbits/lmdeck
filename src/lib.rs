@@ -31,6 +31,7 @@ pub mod placement;
 pub mod recipe;
 pub mod remote;
 pub mod runner;
+pub mod safeagents;
 pub mod schema;
 pub mod selfupdate;
 pub mod setup;

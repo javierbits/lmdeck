@@ -140,14 +140,15 @@ The first time an interactive lmdeck command starts (`lmdeck`, `tui`, `serve`,
    directory). There is no default source. A model repo with its own start
    scripts isn't a source: run `lmdeck add <url>` for it instead.
 
-5. **Starter recipes**: nine recipes are compiled into lmdeck: LFM3 1.7B,
+5. **Starter recipes**: eleven recipes are compiled into lmdeck: LFM3 1.7B,
    LFM3 Omni 2B, Javi0.4 4B, Gemma 4 12B, Qwen3.6 27B, Qwen3.6 35B-A3B,
-   Qwen3.8 Flash Next, DeepSeek V4.1 Flash 2x Spark and GLM-5.3 Flash 2x
-   Spark. The wizard lists each one's size, engine and capabilities, then
-   imports the ones you pick into your deck. Nothing is downloaded at import
-   time: `lmdeck pull <name>` fetches weights for recipes lmdeck manages, and
-   wrapped recipes' scripts fetch theirs on first start. Decline the menu and
-   add one later with `lmdeck recipe add builtin/<name>`.
+   Qwen3.8 Flash Next, DeepSeek V4.1 Flash 2x Spark, GLM-5.3 Flash 2x
+   Spark, Nemotron 3 Diarization and MOSS-Transcribe-Diarize. The wizard lists
+   each one's size, engine and capabilities, then imports the ones you pick
+   into your deck. Nothing is downloaded at import time: `lmdeck pull <name>`
+   fetches weights for recipes
+   lmdeck manages, and wrapped recipes' scripts fetch theirs on first start.
+   Decline the menu and add one later with `lmdeck recipe add builtin/<name>`.
 
 6. **Usage statistics**: whether lmdeck should record local token counts for
    the Stats tab (default off). It is the last question; see
@@ -228,7 +229,7 @@ same one-line notice on stderr instead (JSON output is never touched):
 | `/` | fuzzy search (`↵` keeps the filter, `esc` clears it) |
 | `f` | only recipes that fit this machine |
 | `a` | deck ↔ every known recipe |
-| `1`–`6`, `tab` | deck · hosts · topology · machine · sources · stats (on Hosts, `↑ ↓` picks a host, `← →` a model on it, `↵`/`s`/`x`/`l` act there; on Stats, `← →` picks a day, `↑ ↓` a week, `G` today) |
+| `1`–`7`, `tab` | deck · hosts · topology · machine · sources · stats · guards (on Hosts, `↑ ↓` picks a host, `← →` a model on it, `↵`/`s`/`x`/`l` act there; on Stats, `← →` picks a day, `↑ ↓` a week, `G` today; on Guards, `↑ ↓` picks a call) |
 | `t` | next theme (saved to config) |
 | `T` | theme picker: `↑ ↓` previews live, `↵` saves, `esc` reverts |
 | `r` | refresh now (re-probes engines) |
@@ -311,7 +312,9 @@ Supported harnesses: **OpenCode** (`~/.config/opencode/opencode.json`),
 **pi** (`~/.pi/agent/models.json`) and **Hermes** (`~/.hermes/config.yaml`).
 
 The first time you run lmdeck in a terminal it asks which ones to sync with
-(detected ones default to yes) and which hosts' running models to include;
+(detected ones default to yes), whether to put the safeagents guard in front
+of every served model (offering to install safeagents when it's missing), and
+which hosts' running models to include;
 the answers are saved to `[harness]` in config.toml. Change them later with
 `lmdeck harness enable|disable <name>` and `lmdeck harness hosts all|none|NAME…`,
 run a sync right now with `lmdeck harness sync`, or list what is detected with
@@ -319,6 +322,47 @@ run a sync right now with `lmdeck harness sync`, or list what is detected with
 `LMDECK_SYNC_HOST=<host>` overrides the host used in the written URLs (by
 default the config `host` when it is a specific address, else
 `<hostname>.local`, so the URLs also resolve from other machines on the LAN).
+
+### safeagents guard
+
+`lmdeck safeagents on` (saved as `[safeagents] enabled = true`) puts a
+[safeagents](https://github.com/huggingface/safeagents) proxy between the
+harnesses and every served model: each lane gets a loopback listener out of
+`safeagents port_base` (default 10000–10999), the harness configs point at
+those, and lmdeck starts the proxies with `safeagents start` when the model
+starts and stops only the ones it started when it stops. That way a flagged
+tool call — an undeclared tool, a host the conversation never mentioned, an
+atif-scan finding — is blocked (or just journaled, with `log_only`) before it
+reaches the shell. `lmdeck safeagents` shows the mode, the range and the
+running proxies; `lmdeck safeagents off` writes the servers' own URLs back and
+then stops the proxies. The proxies run where the harnesses run, so on a
+multi-host setup every machine starts its own for the lanes it writes.
+
+```toml
+[safeagents]
+enabled = true
+log_only = false                # report flagged calls instead of blocking them
+block_severity = "high"         # low, medium, high or critical
+allow_hosts = ["10.100.132.2"]  # --allow-host, repeatable
+port_base = 10000               # 1000 ports from here
+# judge_url = "http://127.0.0.1:8157/v1"   # optional decision model
+# judge_model = "javi0.4-2b"
+```
+
+`lmdeck safeagents on` (or the first-run prompt) needs the binary; when
+`[safeagents] enabled` is set without it, `lmdeck doctor` flags it with the
+install command, and the dashboard's Doctor tab has Install / Turn on / Turn
+off buttons (`POST /api/safeagents/…`).
+
+Flagged calls are journaled per lane in
+`~/.local/state/lmdeck/safeagents/<port>.jsonl` (the shared
+`~/.safeagents/calls.jsonl` from hand-run proxies is read too), with the tool
+arguments and the conversation they came from. `lmdeck safeagents status`
+lists the lanes; the **Guards** tab in the TUI and the dashboard shows each
+call with its model, lane, the harnesses that dial it and the full arguments;
+`safeagents inspect` shows the per-lane journals. lmdeck remembers the proxies
+it started in `~/.local/state/lmdeck/safeagents.json` and never stops a proxy
+it did not start.
 
 Models running on your other machines are included too: every configured host
 (hosts.toml) is asked what it is serving, and its running models become lanes
@@ -382,6 +426,11 @@ lmdeck serve --host 0.0.0.0 --token "$(openssl rand -hex 16)"   # see the warnin
 - **Stats**: token usage recorded from engine counters (opt-in via
   `[stats] record = true`, see [Usage statistics](#usage-statistics)) as an
   activity calendar, per-model totals and the selected fleet's hourly profile.
+- **Guards**: the safeagents journal — every call the guard did not simply pass,
+  with the model, the lane it came through (which loopback proxy → which
+  model server), which harnesses dial that lane, the tool arguments and the
+  end of the conversation. Reads `GET /api/guards`; see
+  [safeagents guard](#safeagents-guard).
 - **Weights**: which host holds which checkpoint (`lmdeck weights`).
 - **Sources**: add, re-fetch and remove recipe sources (`lmdeck source …`).
 - **Hosts**: one card per host (memory, temperature, power, tok/s, sparklines,
@@ -389,7 +438,8 @@ lmdeck serve --host 0.0.0.0 --token "$(openssl rand -hex 16)"   # see the warnin
   `lmdeck host sync`.
 - **Topology**: the hosts and their CX7 / LAN / Tailscale links.
 - **Doctor**: hardware, engines and tools, recipe parse errors, the managed
-  llama.cpp install (`lmdeck engine install llama.cpp`), and the agent-harness
+  llama.cpp install (`lmdeck engine install llama.cpp`), the agent guard
+  (install / turn on / turn off, with its journal count), and the agent-harness
   mirror (`lmdeck harness …`).
 
 The page and its JSON API are compiled into the binary, so nothing is fetched
@@ -444,6 +494,7 @@ API (JSON unless noted):
 | `GET` | `/api/telemetry?history=1&since=MS` | this machine's live telemetry (memory, GPUs, temperatures, power, load, running models with RSS and tok/s); with `history=1` also the samples newer than `since` (ms since the epoch) |
 | `GET` | `/api/usage` | this machine's usage statistics (`[stats] record`): days, per-model totals, hourly buckets; the Stats tab's fleet view reads it from each host |
 | `GET` | `/api/hosts` | `{at, demo, hosts:[…]}`: this machine plus every host in `hosts.toml`, each with `online`, `error`, `latency_ms`, `last_seen`, `telemetry`, `history` and (when it answers `/api/usage`) `usage` |
+| `GET` | `/api/guards` | `{enabled, log_only, calls:[…]}`: the safeagents journals, newest first — `verdict`, `tool`, `model`, `lane` (the loopback proxy port and its upstream), `clients` (harnesses dialing that lane), `reason`, `signals`, `arguments`, `task`; the Guards tab reads it |
 | `GET` | `/api/logs/{recipe}?n=200` | the tail of the server (or pull) log |
 | `GET` | `/api/logs/{recipe}/stream` | Server-Sent Events: a `reset` event, then one `data:` line per log line |
 | `POST` | `/api/start/{recipe}` · `/api/switch/{recipe}` · `/api/stop/{recipe}` · `/api/pull/{recipe}` | runs the action and returns `{ok, message}`; a refused action is `409` with `{ok:false, error}`. Optional body `{"force": true}` skips the fit checks; `{"latest": true}` on `pull` moves a pinned wrapped recipe to the upstream head (`pull --latest`). On `start` / `switch`, `{"on": "<host>"}` runs it on that host, and `{"auto": true}` runs it where its weights are, as `lmdeck use` without `--on` does (the dashboard's Start and Switch send it); without either it runs on this machine, which is how a controller starts a recipe on the host it picked. |
@@ -454,6 +505,7 @@ API (JSON unless noted):
 | `POST` | `/api/harness/{enable,disable,sync,hosts,export,hub}` | the harness mirror: `{"name"}`, `{}`, `{"hosts": null or […]}` (`null` = all configured, `[]` = local only), `{"on": …}` |
 | `POST` | `/api/stop-all` | stops every server lmdeck started on this machine (`lmdeck stop --all`) |
 | `POST` | `/api/engine/install/{engine}` | installs a managed engine (currently `llama.cpp`); `{"force": true}` reinstalls |
+| `POST` | `/api/safeagents/{install,on,off}` | installs safeagents (its `uv tool install` script), or points the harness entries at the guard / back at the servers (`lmdeck safeagents on`/`off`); the Doctor tab's Agent guard box uses them |
 
 `{recipe}` is a name or an `origin/name` reference; a `remove` path takes the
 deck recipe name (the file stem). Management routes (`add`, `recipe/*`,
@@ -587,13 +639,14 @@ on.
 | `lmdeck recipe add <ref\|file\|url> [--name N] [--force]` | Copies a recipe into your deck as TOML. |
 | `lmdeck recipe list [--source S]` / `show <ref> [--toml]` / `run <ref>` / `remove <name>` | Lists, inspects, runs or removes recipes. `run` starts a recipe without adding it to the deck. |
 | `lmdeck source add <spec> [--name N] [--no-fetch]` / `list` / `update [name]` / `remove <name>` | Manages recipe sources. |
-| `lmdeck doctor [--json]` | Shows the platform (GB10, Apple Silicon, NVIDIA, CPU), memory, GPUs and compute capability, which engines are installed, paths, sources, and a per-recipe fit table. Missing engines get the exact install command. |
+| `lmdeck doctor [--json]` | Shows the platform (GB10, Apple Silicon, NVIDIA, CPU), memory, GPUs and compute capability, which engines are installed, the safeagents guard (flagged when `[safeagents] enabled` but the binary is missing), paths, sources, and a per-recipe fit table. Missing engines get the exact install command. |
 | `lmdeck engine install llama.cpp [--force]` | Downloads the pinned llama.cpp release for this platform into `~/.cache/lmdeck/engines/llama.cpp/`, verifies its SHA-256, and unpacks it beside its shared libraries. No sudo, no PATH change. |
 | `lmdeck init [--models-dir DIR]` | Writes `~/.config/lmdeck/config.toml`. |
 | `lmdeck tui [--theme T] [--nerd] [-a]` | Opens the full-screen TUI. A bare `lmdeck` does the same in a terminal; `--plain` turns that off. `--theme` overrides the saved theme for this run. |
 | `lmdeck theme list` / `set <name>` / `show [name]` / `sync-omarchy` / `reset` | Lists, saves or inspects the colour theme used by the TUI and the web dashboard (see [Themes](#themes)). |
 | `lmdeck host add <name> <url> [--token T] [--no-check]` / `list [--json]` / `remove <name>` / `sync [--dry-run]` | Manages the other machines to watch (see below). `add` checks the host answers unless `--no-check`; `list` polls every host once; `sync` pushes the full host list (with tokens, read over ssh when missing) to every host's hosts.toml, adding or updating only. `lmdeck setup` runs it too. |
 | `lmdeck harness [list]` / `sync` / `enable <name>` / `disable <name>` / `hub on` / `hub off` | Agent harnesses (OpenCode, omp, Grok, pi, Hermes) lmdeck keeps pointed at served models; `hub on` makes this machine the one that pushes every host's models to every host; see [Harness sync](#harness-sync). |
+| `lmdeck safeagents [status]` / `on` / `off` | Puts a safeagents tool-call guard in front of every served model (one loopback proxy per lane) and points the harness configs at it; `on`/`off` sync immediately, `status` shows the mode, port range and running proxies; see [safeagents guard](#safeagents-guard). |
 | `lmdeck serve [--host H] [-p PORT] [--token T]` | Serves the web dashboard and JSON API. The default is `127.0.0.1:7979`. Off loopback every `/api` route but `/api/health` needs the token (reads too), and a state-changing request from a non-loopback peer without a configured token is refused with 403. Token: `--token`, `LMDECK_TOKEN`, or `[serve] token_env`. |
 
 A `<ref>` can be a recipe name (`qwen3-4b-gguf`), an `origin/name` pair
@@ -911,6 +964,95 @@ ctx  = 8192
 args = ["--no-thinking"]
 ```
 
+### NeMo-Speech.cpp
+
+[NeMo-Speech.cpp](https://github.com/NVIDIA/NeMo-Speech.cpp) (Apache-2.0, by
+NVIDIA) is a native C++/ggml runtime for the Nemotron speech models: ASR,
+speaker diarization, translation, TTS and VoiceChat. lmdeck does not manage it;
+the shipped `nemotron-3-diarization` recipe runs it as a `custom` engine.
+
+- **Install:** `curl -fsSL https://github.com/NVIDIA/NeMo-Speech.cpp/raw/main/scripts/install.sh | sh`
+  puts `nemo-speech` in `~/.local/bin` and, on Linux aarch64, picks the CUDA 12
+  (Jetson Orin) or CUDA 13 (Jetson Thor, DGX Spark) archive by driver. Other
+  backends: `sh -s -- --backend cpu|vulkan`, or `--source` to build. `nemo-speech
+  doctor` shows the device and the enabled components.
+- **Weights:** `lmdeck pull nemotron-3-diarization` fetches
+  `Nemotron-3-Diarization.q8_0.gguf` into the Hugging Face cache and the recipe
+  hands that path to `nemo-speech serve --diar-model`, so the model is not
+  downloaded twice. NeMo-Speech's own `nemo-speech pull <name>` /
+  `~/.cache/nemo-speech/models` cache is bypassed. A local GGUF path works the
+  same way if you keep the file outside the cache.
+- **Serving:** `lmdeck use nemotron-3-diarization` starts
+  `nemo-speech serve --diar-model <gguf> --host 0.0.0.0 --port 8091`. Readiness
+  is `GET /v1/models`; diarization is `POST /v1/audio/diarizations` (alias
+  `/v1/diarizations`) with a WAV upload in `file` and `mode=streaming`
+  (default) or `mode=offline` for recordings up to ~6.6 minutes; it returns
+  `segments` of `{start, end, speaker}`. The embedded playground is at `/`.
+  `--no-ui` in `args` or `command` drops the playground, `--api-key` adds
+  bearer auth. The model is 8-speaker and supports streaming and offline
+  configurations; it is not a chat model, so `[harness] chat = false` keeps it
+  out of harness sync.
+- **Combining with ASR:** one `nemo-speech serve` process can also host an ASR
+  model, which enables `/v1/audio/transcriptions` and word-level speaker tags.
+  Add `--asr-model nemotron-3.5` to the recipe's `command` to serve both from
+  one port; the diarization route works either way.
+
+```sh
+lmdeck pull nemotron-3-diarization
+lmdeck use nemotron-3-diarization
+curl -s http://127.0.0.1:8091/v1/models
+curl -s -F file=@meeting.wav http://127.0.0.1:8091/v1/audio/diarizations
+```
+
+### MOSS-Transcribe-Diarize
+
+[MOSS-Transcribe-Diarize 0.9B](https://huggingface.co/OpenMOSS-Team/MOSS-Transcribe-Diarize)
+(OpenMOSS, Apache-2.0) is one model for long-form multi-speaker transcription
+*and* diarization: a single pass returns timestamped text with anonymous
+`[S01]`/`[S02]` speaker labels, 50+ languages, recordings up to 90 minutes,
+plus hotword prompting. vLLM implements the architecture natively
+(`MossTranscribeDiarizeForConditionalGeneration`, transcription-only, diarized
+transcription), so the shipped `moss-transcribe-diarize` recipe serves it with
+the stock `vllm/vllm-openai` image and `--trust-remote-code` for the model's
+`custom_code` configs. The card's SGLang path needs `sglang-omni`
+(`sgl-omni serve`), a different binary from the `sglang`
+`python3 -m sglang.launch_server` lmdeck runs, so the recipe uses vLLM.
+
+- **Weights:** `lmdeck pull moss-transcribe-diarize` fetches the whole repo
+  (~1.9 GB: BF16 safetensors, tokenizer and the remote code vLLM's processor
+  loads). The image must already be on the machine that runs it.
+- **Serving:** `lmdeck use moss-transcribe-diarize` starts the container with
+  `--served-model-name moss-transcribe-diarize --port 8060`. `GET /v1/models`
+  is readiness; transcription is `POST /v1/audio/transcriptions` with
+  `model=moss-transcribe-diarize` (the served name, not the Hugging Face id)
+  and the WAV in `file`. Ask for `response_format=json`: the reply's `text` is
+  the canonical `[start][Sxx]text[end]` transcript. vLLM rejects
+  `verbose_json` for this model (`Currently do not support verbose_json for
+  moss-transcribe-diarize`), so parse the tagged text yourself; the
+  model card's parsed `segments` belong to its SGLang Omni path.
+- **Memory:** the recipe pins `--kv-cache-memory-bytes 6G` and a 5%
+  `--gpu-memory-utilization` floor instead of letting vLLM profile free
+  memory, which makes startup deterministic and keeps MOSS loadable next to a
+  100 GB LLM on one Spark. `[engine.env] VLLM_WORKER_MULTIPROC_METHOD =
+  "spawn"` is required on GB10: a forked engine process fails to create its
+  CUDA context (`cuDevicePrimaryCtxRetain` out of memory) after the frontend
+  warms up the audio processor. `ctx = 32768` caps generated tokens, not audio
+  length; raise it (and the KV budget) for very long recordings.
+  `min_compute_capability = "8.0"` because the checkpoint is BF16. It is not a
+  chat model, so `[harness] chat = false` keeps it out of harness sync.
+- **Prompting:** the diarized output comes from the model's built-in
+  instruction; the [GitHub repo](https://github.com/OpenMOSS/MOSS-Transcribe-Diarize/blob/main/examples/prompts.md)
+  lists alternative prompts and hotword suffixes, and ships a subtitle web app
+  (`mtd-subtitle-web`) that uses this same checkpoint.
+
+```sh
+lmdeck pull moss-transcribe-diarize
+lmdeck use moss-transcribe-diarize
+curl -X POST http://127.0.0.1:8060/v1/audio/transcriptions \
+  -F model=moss-transcribe-diarize -F file=@meeting.wav \
+  -F response_format=json -F temperature=0
+```
+
 ### Wrapped recipes
 
 Some model repos ship their own launcher: a `start.sh` that builds or pulls an
@@ -1137,6 +1279,7 @@ one too.
 | usage statistics | `~/.local/state/lmdeck/usage.json` (opt-in `[stats] record`; `usage.lock` keeps one recorder) |
 | harness pushes | `~/.local/state/lmdeck/harness-lanes.json` (the hub's last push to this machine); on the hub, `harness-hub.json` (what it pushed last, to whom, and each host's last-known models and failed looks in a row) |
 | harness configs | written into each harness's own file: `~/.config/opencode/opencode.json`, `~/.omp/agent/models.yml`, `~/.grok/config.toml`, `~/.pi/agent/models.json`, `~/.hermes/config.yaml` (see [Harness sync](#harness-sync)) |
+| safeagents proxies | `~/.local/state/lmdeck/safeagents.json` (the proxies lmdeck started, so `off` stops exactly those); safeagents keeps its own records and journal under `~/.safeagents/` |
 | model weights | the Hugging Face cache (`$HF_HUB_CACHE`, else `$HF_HOME/hub`, else `~/.cache/huggingface/hub`), where `lmdeck pull` downloads, GGUFs included; `models_dir` (config default `~/models`, wizard default the HF cache, or `$LMDECK_MODELS_DIR`) for local-only weights and `[model] path` |
 
 Set `LMDECK_HOME=/some/dir` to put all of lmdeck's files under one directory.
@@ -1175,6 +1318,15 @@ asked = true
 sync = ["opencode", "omp"]
 # hosts = ["spark2"]       # whose running models are included (all configured by default)
 # hub = true               # push every host's models to every host (lmdeck harness hub on)
+
+[safeagents]               # tool-call guard in front of every served model (lmdeck safeagents on)
+# enabled = true
+# log_only = false         # report flagged calls instead of blocking them
+# block_severity = "high"  # low, medium, high or critical
+# allow_hosts = ["10.100.132.2"]
+# port_base = 10000        # the proxies listen on 10000-10999
+# judge_url = "http://127.0.0.1:8157/v1"
+# judge_model = "javi0.4-2b"
 
 [stats]                    # local usage statistics (Stats tab); off unless set
 # record = true

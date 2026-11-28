@@ -514,6 +514,9 @@ pub const FAMILY_RULES: &[(&str, &[&str])] = &[
     ("OLMo", &["olmo"]),
     ("InternLM", &["internlm"]),
     ("Hunyuan", &["hunyuan", "hy3", "hy-mt"]),
+    // Hy4 is Tencent's next line. "hy4" must stay off the Hunyuan rule: "hy3"
+    // does not match it, and a bare "hy" would steal Hy3.
+    ("Tencent", &["hy4", "tencent"]),
     ("Granite", &["granite"]),
     ("Seed", &["seed-oss", "ui-tars"]),
     ("Apertus", &["apertus"]),
@@ -861,6 +864,29 @@ min_memory_gb = 4
         assert_eq!(with_name("Devstral-Small-2"), "Mistral");
         assert_eq!(with_name("Hy3"), "Hunyuan");
         assert_eq!(with_name("Hy-MT2-7B"), "Hunyuan");
+        // Hy4 is Tencent. Hunyuan's hy3 key must not claim it, and a tencent/
+        // Hunyuan repo must stay Hunyuan because that rule comes first.
+        assert_eq!(with_name("Hy4-flash"), "Tencent");
+        assert_eq!(
+            fam("[model]\nrepo = \"tencent/Hunyuan-A13B\"\nfiles = [\"a.gguf\"]\n[engine]\nname = \"llama.cpp\"\n"),
+            "Hunyuan"
+        );
+        assert_eq!(with_name("hy"), "Other");
+        let local_hy4 = Recipe::parse(
+            r#"
+name = "hy4-flash-nvfp4-recipe"
+display_name = "Hy4-flash NVFP4 W4A16"
+[model]
+source = "local"
+path = "/home/jvr0x/models/jvr0x/Hy4-flash-NVFP4"
+[engine]
+name = "custom"
+command = ["true"]
+"#,
+            "hy4-flash-nvfp4-recipe",
+        )
+        .unwrap();
+        assert_eq!(local_hy4.family(), "Tencent");
         assert_eq!(with_name("aya-expanse-8b"), "Command");
         assert_eq!(with_name("North-Micro-Vision"), "Command");
         assert_eq!(with_name("MiLMMT-46-4B"), "MiMo");

@@ -28,7 +28,7 @@
 //! Every other machine syncs with the hub's last push plus its own running
 //! servers the hub didn't list, so a local sync never wipes the pushed lanes.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -65,11 +65,24 @@ pub struct Lane {
     pub remote: bool,
     /// A chat model (`[harness] chat`); the others never reach the configs.
     pub chat: bool,
+    /// The local safeagents proxy port the harnesses must dial instead of the
+    /// server (`[safeagents] enabled`). Local to this machine, so it never
+    /// crosses a hub push.
+    #[serde(skip)]
+    pub via: Option<u16>,
 }
 
 impl Lane {
+    /// The model server itself, e.g. `http://10.100.132.2:8888`.
+    pub fn origin_url(&self) -> String {
+        format!("http://{}:{}", self.host, self.port)
+    }
+
     pub fn base_url(&self) -> String {
-        format!("http://{}:{}/v1", self.host, self.port)
+        match self.via {
+            Some(port) => format!("http://127.0.0.1:{port}/v1"),
+            None => format!("{}/v1", self.origin_url()),
+        }
     }
 
     /// Short host label for picker names: `spark.local` → `Spark`.
@@ -120,6 +133,44 @@ pub fn detected(id: &str, home: &Path) -> bool {
     path.parent().is_some_and(|p| p.exists())
 }
 
+/// Which harnesses dial each loopback port: `{10003: ["omp"]}`. Reads the
+/// harness configs as they are on disk, so a stale entry left by a stopped
+/// sync still names the CLI that would make the call.
+pub fn proxied_ports() -> BTreeMap<u16, Vec<&'static str>> {
+    let home = home_dir();
+    let mut out: BTreeMap<u16, Vec<&'static str>> = BTreeMap::new();
+    for h in KNOWN {
+        let Some(path) = config_path(h.id, &home) else { continue };
+        let Ok(text) = fs::read_to_string(&path) else { continue };
+        for port in loopback_ports(&text) {
+            let ids = out.entry(port).or_default();
+            if !ids.contains(&h.id) {
+                ids.push(h.id);
+            }
+        }
+    }
+    out
+}
+
+/// The ports in `127.0.0.1:<port>` URLs (skipping the `:1` sentinel the omp
+/// and pi writers leave on the provider).
+fn loopback_ports(text: &str) -> Vec<u16> {
+    const PREFIX: &str = "127.0.0.1:";
+    let mut out = vec![];
+    let mut rest = text;
+    while let Some(i) = rest.find(PREFIX) {
+        rest = &rest[i + PREFIX.len()..];
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        if let Ok(port) = digits.parse::<u16>() {
+            if port != 1 {
+                out.push(port);
+            }
+        }
+        rest = &rest[digits.len()..];
+    }
+    out
+}
+
 /// Enabled harness ids: the explicit `[harness] sync` list once the first-run
 /// prompt has run, otherwise every known harness (writers no-op when the
 /// harness is not installed).
@@ -150,7 +201,7 @@ pub fn sync(paths: &Paths, cfg: &Config) -> Vec<Synced> {
     }
     let held = crate::hub::Exclusive::take(paths);
     let (lanes, managed) = wanted(paths, cfg);
-    write(cfg, &lanes, &managed, &held)
+    write(paths, cfg, &lanes, &managed, &held)
 }
 
 /// Returns the lanes this machine's harnesses get: its own and its hosts'
@@ -166,14 +217,21 @@ pub(crate) fn wanted(paths: &Paths, cfg: &Config) -> (Vec<Lane>, BTreeSet<String
 
 /// Writes `lanes` into every enabled harness; `_held` proves the caller
 /// holds the sync lock.
+///
+/// With `[safeagents] enabled` this is also where the proxies live: they are
+/// started before the loopback URLs are written (a config pointing at a proxy
+/// that isn't up would break the harness), and the ones lmdeck started that
+/// are no longer wanted are stopped only after the direct URLs are back.
 pub(crate) fn write(
+    paths: &Paths,
     cfg: &Config,
     lanes: &[Lane],
     managed: &BTreeSet<String>,
     _held: &crate::hub::Exclusive,
 ) -> Vec<Synced> {
+    let applied = crate::safeagents::apply(paths, cfg, lanes);
     let home = home_dir();
-    enabled(cfg)
+    let mut synced: Vec<Synced> = enabled(cfg)
         .into_iter()
         .map(|id| {
             let path = config_path(id, &home).expect("enabled ids are known");
@@ -184,12 +242,12 @@ pub(crate) fn write(
                     // pull job fetches; off unless [harness] opencode_export.
                     let export =
                         cfg.harness.opencode_export.then(|| home.join(".local/share/opencode-export/opencode.json"));
-                    write_opencode(&path, export.as_deref(), lanes)
+                    write_opencode(&path, export.as_deref(), &applied.lanes)
                 }
-                "omp" => write_omp(&path, lanes),
-                "grok" => write_grok(&path, lanes),
-                "pi" => write_pi(&path, lanes),
-                "hermes" => write_hermes(&path, lanes, managed),
+                "omp" => write_omp(&path, &applied.lanes),
+                "grok" => write_grok(&path, &applied.lanes),
+                "pi" => write_pi(&path, &applied.lanes),
+                "hermes" => write_hermes(&path, &applied.lanes, managed),
                 _ => Ok(false),
             };
             match write {
@@ -197,7 +255,14 @@ pub(crate) fn write(
                 Err(e) => Synced { id, changed: false, installed, error: Some(format!("{e:#}")) },
             }
         })
-        .collect()
+        .collect();
+    // Direct URLs are back (or still were): now the extra proxies can go.
+    let pruned = crate::safeagents::prune(paths, &applied.keep);
+    let errors: Vec<String> = [applied.error, pruned.err().map(|e| format!("{e:#}"))].into_iter().flatten().collect();
+    if !errors.is_empty() {
+        synced.push(Synced { id: "safeagents", changed: false, installed: true, error: Some(errors.join("; ")) });
+    }
+    synced
 }
 
 /// Syncs and returns the one-line summary for a start/stop message:
@@ -274,6 +339,7 @@ pub(crate) fn lane_sources_with(paths: &Paths, cfg: &Config, remote: Vec<Lane>) 
             port: rec.port,
             remote: false,
             chat: true,
+            via: None,
         });
     }
     for mut lane in remote {
@@ -361,6 +427,7 @@ fn snapshot_lanes(v: &serde_json::Value, host: &str) -> Option<Vec<Lane>> {
                 ctx: r.get("ctx").and_then(|c| c.as_u64()).unwrap_or(65_536),
                 // A host on an older lmdeck doesn't say: a chat model.
                 chat: r.get("chat").and_then(|c| c.as_bool()).unwrap_or(true),
+                via: None,
             })
         })
         .collect();
@@ -777,12 +844,16 @@ pub struct Choice {
     /// Hosts whose running models are included (`None` = every configured
     /// host, as lmswitch did with its cluster).
     pub hosts: Option<Vec<String>>,
+    /// Put a safeagents tool-call guard in front of the served models
+    /// (`None` = the prompt was skipped).
+    pub safeagents: Option<bool>,
 }
 
 /// The first-run prompt: one y/N per known harness (defaulting to yes for the
-/// detected ones), then one per configured host for including its running
-/// models. Returns the choice, or `None` when skipped (non-interactive,
-/// `LMDECK_NO_SYNC`, or a config from a newer lmdeck).
+/// detected ones), the safeagents tool-call guard (offering its install), then
+/// one per configured host for including its running models. Returns the
+/// choice, or `None` when skipped (non-interactive, `LMDECK_NO_SYNC`, or a
+/// config from a newer lmdeck).
 pub fn wizard(cfg: &Config) -> Option<Choice> {
     use std::io::Write as _;
     if !should_ask(cfg) {
@@ -829,6 +900,10 @@ pub fn wizard(cfg: &Config) -> Option<Choice> {
         println!("{} {}", crate::ui::green("✓"), harnesses.join(", "));
     }
 
+    // The guard those entries can sit behind: safeagents reviews every tool
+    // call the harness sends before the model's answer acts on it.
+    let safeagents = ask_safeagents();
+
     // Models running on the other machines: include each host's lanes?
     let node = cfg.node_name();
     let remote: Vec<String> = HostsFile::load(&Paths::from_env())
@@ -861,7 +936,58 @@ pub fn wizard(cfg: &Config) -> Option<Choice> {
             hosts = Some(chosen);
         }
     }
-    Some(Choice { harnesses, hosts })
+    Some(Choice { harnesses, hosts, safeagents })
+}
+
+/// One question about the safeagents guard, plus an offer to install it.
+/// `Some(false)` when the user declines (or the install fails).
+fn ask_safeagents() -> Option<bool> {
+    use std::io::Write as _;
+    let installed = crate::safeagents::installed();
+    println!();
+    println!("{}", crate::ui::bold("put a tool-call guard in front of every served model? (safeagents)"));
+    println!(
+        "{}",
+        crate::ui::dim(
+            "it reviews each tool call: an undeclared tool, a host the conversation never mentioned, an atif-scan \n  \
+             finding. log-only journals them; otherwise they are blocked before they run. One loopback proxy per \n  \
+             model, so the harness entries above point at the guard, not the server."
+        )
+    );
+    let ask = |prompt: &str, default_yes: bool| -> Option<bool> {
+        print!("  {prompt} [{}] > ", if default_yes { "Y/n" } else { "y/N" });
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).is_err() {
+            return None;
+        }
+        Some(match line.trim().to_lowercase().as_str() {
+            "" => default_yes,
+            "y" | "yes" => true,
+            "n" | "no" => false,
+            _ => default_yes,
+        })
+    };
+    let want = ask("guard", installed)?;
+    if !want {
+        println!("{}", crate::ui::dim("guard off — `lmdeck safeagents on` later."));
+        return Some(false);
+    }
+    if installed || ask("safeagents isn't installed; install it now (uv tool install, ~1 min)?", true) == Some(true) {
+        if !installed {
+            println!("{}", crate::ui::dim("installing safeagents…"));
+            match crate::safeagents::install() {
+                Ok(()) => println!("{} safeagents installed", crate::ui::green("✓")),
+                Err(e) => {
+                    eprintln!("{} {e:#}", crate::ui::yellow("warning:"));
+                    return Some(false);
+                }
+            }
+        }
+        println!("{}", crate::ui::green("✓ safeagents guard on (log-only can be set in [safeagents])"));
+        return Some(true);
+    }
+    Some(false)
 }
 
 #[cfg(test)]
@@ -886,6 +1012,7 @@ mod tests {
             vision,
             remote: false,
             chat: true,
+            via: None,
         }
     }
 
@@ -920,6 +1047,30 @@ mod tests {
 
     fn lane_ctx(name: &str, port: u16, ctx: u64) -> Lane {
         Lane { ctx, ..lane(name, port, false) }
+    }
+
+    #[test]
+    fn loopback_ports_finds_every_dialed_proxy() {
+        let text = r#"{ "baseUrl": "http://127.0.0.1:1/v1", "m": "http://127.0.0.1:10003/v1" }
+base_url = "http://127.0.0.1:10003/v1"  # same lane, once
+baseURL: http://127.0.0.1:10017/v1
+"#;
+        assert_eq!(loopback_ports(text), vec![10_003, 10_003, 10_017]);
+    }
+
+    #[test]
+    fn a_proxied_lane_points_at_loopback_and_keeps_its_host_label() {
+        let direct = lane("m", 8888, false);
+        assert_eq!(direct.base_url(), "http://spark.local:8888/v1");
+        assert_eq!(direct.origin_url(), "http://spark.local:8888");
+        let proxied = Lane { via: Some(10_003), ..direct };
+        assert_eq!(proxied.base_url(), "http://127.0.0.1:10003/v1");
+        // Pickers still name the machine serving the model.
+        assert_eq!(proxied.label(), "Spark");
+        // `via` is local to this machine: it never crosses a hub push.
+        let pushed = serde_json::to_string(&proxied).unwrap();
+        assert!(!pushed.contains("via"), "{pushed}");
+        assert_eq!(serde_json::from_str::<Lane>(&pushed).unwrap().via, None);
     }
 
     #[test]

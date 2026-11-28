@@ -85,7 +85,10 @@ Tokens are never written to the repo or logs.
   its head (not `<recipe>.head`); workers get none. A recipe with
   `[harness] chat = false` (not a chat model) is left out wherever it runs:
   each host's snapshot says so. With a hub (below), every host's harnesses
-  list every host's models.
+  list every host's models. With `lmdeck safeagents on`, each machine starts
+  its own loopback proxies for the lanes it writes (the proxy must live where
+  the harness runs), pointing at the serving host — see the README's
+  safeagents guard.
 
 ### Harness sync from one hub
 

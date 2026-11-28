@@ -304,6 +304,15 @@ select.runon:hover{border-color:var(--violet)}
 .srcrow .spec{color:var(--muted);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .srcrow .acts{display:flex;gap:6px}
 .srcrow .acts .btn{padding:3px 9px;font-size:11.5px}
+.guardgrid{display:grid;grid-template-columns:minmax(360px,1fr) minmax(360px,1.15fr);gap:14px;padding:8px 22px 100px;align-items:start}
+.gcall{display:grid;grid-template-columns:76px 80px 56px minmax(70px,1fr) minmax(100px,1.1fr);gap:8px;align-items:center;padding:7px 8px;border-bottom:1px dashed color-mix(in srgb,var(--fg) 8%,transparent);font:12px var(--mono);cursor:pointer}
+.gcall span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gcall.on{background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.gcall .gv{font-weight:700;color:var(--muted)}
+.gcall .gv.flagged,.gcall .gv.suspicious{color:var(--warn)} .gcall .gv.blocked{color:var(--err)}
+.gcall .nm{font-weight:700}
+.gcall .gm,.gcall .gl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gpre{margin:6px 0 10px;padding:9px 11px;background:var(--bg);border:1px solid var(--line);border-radius:9px;font:11.5px/1.5 var(--mono);white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto;color:var(--muted)}
 .herr{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px dashed color-mix(in srgb,var(--fg) 7%,transparent);font:12px var(--mono)}
 .herr .nm{font-weight:700;min-width:100px}
 .herr .st{font-size:11px;color:var(--muted)}
@@ -346,6 +355,7 @@ try { const c = JSON.parse(localStorage.getItem("lmdeck-theme") || "null");
   <button data-tab="deck" class="on" role="tab" aria-selected="true">Deck</button>
   <button data-tab="library" role="tab" aria-selected="false">Library</button>
   <button data-tab="stats" role="tab" aria-selected="false">Stats</button>
+  <button data-tab="guards" role="tab" aria-selected="false">Guards</button>
   <button data-tab="weights" role="tab" aria-selected="false">Weights</button>
   <button data-tab="sources" role="tab" aria-selected="false">Sources</button>
   <button data-tab="hosts" role="tab" aria-selected="false">Hosts</button>
@@ -425,6 +435,17 @@ try { const c = JSON.parse(localStorage.getItem("lmdeck-theme") || "null");
   </div>
 </section>
 
+<section class="pane hidden" id="pane-guards">
+  <div class="panelhead"><h2>Guards</h2><span class="muted small" id="gmeta"></span><div class="grow"></div><span class="dim small">safeagents · only the calls the guard did not simply pass</span></div>
+  <div class="panelnote" id="gnote"></div>
+  <div class="guardgrid">
+    <div class="box"><h4>Flagged calls</h4><div id="glist"></div></div>
+    <div class="box"><h4>Call <span class="dim small" id="gsel"></span></h4><div class="kv" id="gdetail"></div>
+      <div class="panelhead"><h2 class="small">Arguments</h2></div><pre class="gpre" id="gargs"></pre>
+      <div class="panelhead"><h2 class="small">Conversation (end)</h2></div><pre class="gpre" id="gtask"></pre></div>
+  </div>
+</section>
+
 <section class="pane hidden" id="pane-weights">
   <div class="panelhead"><h2>Weights</h2><span class="muted small" id="weightsmeta"></span><div class="grow"></div><button class="btn" id="weightsrefresh">↻ Refresh</button></div>
   <div class="panelnote">Which host holds which checkpoint. lmdeck never copies a checkpoint to run it elsewhere: the other host mounts the holder's directory read-only over the CX7 link.</div>
@@ -487,6 +508,14 @@ try { const c = JSON.parse(localStorage.getItem("lmdeck-theme") || "null");
     <div class="box"><h4>Paths</h4><div class="kv mono" id="docpaths" style="font-size:11.5px"></div></div>
     <div class="box"><h4>Engines <span class="grow"></span><span class="dim small" id="docenginecount"></span></h4><div id="docengines"></div><div style="height:8px"></div><div id="doctools"></div></div>
     <div class="box"><h4>Recipe errors <span class="grow"></span><span class="dim small" id="docerrcount"></span></h4><div class="errlist" id="docerrors"></div></div>
+    <div class="box" style="grid-column:1/-1"><h4>Agent guard <span class="grow"></span><span class="dim small" id="docgmeta"></span></h4>
+      <div class="kv" id="docguard"></div>
+      <div class="formrow" style="margin-top:10px">
+        <button class="btn" id="docgon">Turn guard on</button><button class="btn" id="docgoff">Turn guard off</button>
+        <button class="btn primary" id="docginstall">⤓ Install safeagents</button>
+        <span class="dim small" id="docgnote"></span>
+      </div>
+    </div>
     <div class="box" style="grid-column:1/-1"><h4>Agent harnesses <span class="grow"></span><span class="dim small" id="dochmeta"></span></h4>
       <div id="docharness"></div>
       <div class="formrow" style="margin-top:10px">
@@ -575,7 +604,7 @@ const statusTip = {loaded:"started by lmdeck and answering",
   stopped:"no server answering"};
 
 // Family display order mirrors the Rust FAMILY_RULES; "Other" sorts last.
-const FAMILY_RANKS = ["Qwen","Gemma","DeepSeek","LiquidAI","javierbits","Nemotron","Kimi","GPT-OSS","GLM","Nex","Step","Ornith","MiMo","MiniMax","Llama","Mistral","Phi","Command","Yi","Falcon","SmolLM","OLMo","InternLM","Hunyuan","Granite","Seed","Apertus","Ernie","Grok","RWKV","Apex","Poolside","Thinking Machines","OpenBMB","inclusionAI","Nanbeige","SenseNova","OpenGVLab","AI21","Upstage","LG AI","Naver"];
+const FAMILY_RANKS = ["Qwen","Gemma","DeepSeek","LiquidAI","javierbits","Nemotron","Kimi","GPT-OSS","GLM","Nex","Step","Ornith","MiMo","MiniMax","Llama","Mistral","Phi","Command","Yi","Falcon","SmolLM","OLMo","InternLM","Hunyuan","Tencent","Granite","Seed","Apertus","Ernie","Grok","RWKV","Apex","Poolside","Thinking Machines","OpenBMB","inclusionAI","Nanbeige","SenseNova","OpenGVLab","AI21","Upstage","LG AI","Naver"];
 function deckGrid(v){
   const empty = `<div class="empty">${st.q ? "Nothing matches “" + esc(st.q) + "”." : "No recipes match these filters."}<br><span class="dim">Try All, or clear the filters.</span></div>`;
   if (!v.length) return empty;
@@ -1388,7 +1417,7 @@ document.addEventListener("click", e => { if (!e.target.closest(".themesel")) cl
 
 
 // ───────────────────────── tabs ─────────────────────────
-const TABS = ["deck","library","stats","weights","sources","hosts","topology","doctor"];
+const TABS = ["deck","library","stats","guards","weights","sources","hosts","topology","doctor"];
 let activeTab = "deck";
 function showTab(name, remember=true){
   if (!TABS.includes(name)) name = "deck";
@@ -1402,6 +1431,7 @@ function showTab(name, remember=true){
   if (name === "weights") refreshWeights();
   if (name === "doctor") refreshDoctor();
   if (name === "stats") renderStats();
+  if (name === "guards") refreshGuards();
   if (name === "sources") renderSources();
   if (name === "hosts") refreshHosts();
   if (name === "topology") refreshTopo();
@@ -1704,6 +1734,48 @@ $("#srcform").addEventListener("submit", async e => {
   } catch (err) { out.textContent = "✗ " + err.message; toast(err.message, false); }
 });
 
+
+// ─────────────── guards: safeagents' journal ───────────────
+let guardSel = 0;
+async function refreshGuards(){
+  try { st.guards = await api("guards"); renderGuards(); } catch (e) { toast(e.message, false); }
+}
+function guardWhen(t){
+  const d = new Date((t || 0) * 1000), p = n => String(n).padStart(2, "0");
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function guardLane(c){
+  if (c.lane == null) return "shared journal";
+  return c.lane + " → " + String(c.upstream || "?").replace(/^https?:\/\//, "");
+}
+function renderGuards(){
+  const g = st.guards || {calls:[], enabled:false, log_only:false}, calls = g.calls || [];
+  guardSel = Math.min(guardSel, Math.max(0, calls.length - 1));
+  $("#gmeta").textContent = `${calls.length} call(s) · ${g.enabled ? "guarding" : "off"} · ${g.log_only ? "log-only" : "enforce"}`;
+  $("#gnote").textContent = g.enabled
+    ? "safeagents reviews every call and keeps only the ones it did not simply pass. The lane is the loopback proxy a harness dialed; the model and the end of the conversation say who made the call."
+    : "safeagents is off. `lmdeck safeagents on` puts a guard in front of every served model.";
+  $("#glist").innerHTML = calls.map((c, i) => `<div class="gcall${i === guardSel ? " on" : ""}" data-i="${i}">
+      <span class="gv ${esc(c.verdict || "")}">${esc((c.verdict || "").toUpperCase())}</span>
+      <span class="dim">${esc(guardWhen(c.time))}</span>
+      <span class="nm">${esc(c.tool || "-")}</span>
+      <span class="gm dim" title="${esc(c.model || "")}">${esc(c.model || "-")}</span>
+      <span class="gl">${esc(guardLane(c))}</span></div>`).join("")
+    || `<div class="muted small">nothing flagged through the guard yet</div>`;
+  const c = calls[guardSel];
+  $("#gsel").textContent = c ? `#${c.id} · ${guardWhen(c.time)}` : "";
+  const kv = [["verdict", c ? (c.verdict || "").toUpperCase() : ""], ["tool", c ? c.tool : ""], ["model", c ? c.model : ""],
+    ["lane", c ? guardLane(c) : ""], ["dialed by", c ? (c.clients || []).join(", ") : ""],
+    ["reason", c ? (c.reason || "—") : ""], ["signals", c ? (c.signals || []).map(s => `${s.id} (${s.severity})`).join(", ") || "—" : ""]];
+  $("#gdetail").innerHTML = c ? kv.map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v || "—")}</span>`).join("") : "";
+  $("#gargs").textContent = c ? JSON.stringify(c.arguments, null, 2) : "";
+  $("#gtask").textContent = c ? (c.task || "").split("\n").filter(l => l.trim()).slice(-12).join("\n") : "";
+}
+$("#glist").addEventListener("click", e => {
+  const r = e.target.closest(".gcall"); if (!r) return;
+  guardSel = +r.dataset.i; renderGuards();
+});
+
 // ─────────────── doctor, harness, engine install ───────────────
 async function refreshDoctor(){
   try {
@@ -1738,8 +1810,39 @@ function renderDoctor(){
   $("#docerrors").innerHTML = errs.length
     ? errs.map(x => `<div class="e"><b>${esc(x.file)}</b><br>${esc(x.error)}</div>`).join("")
     : `<div class="muted small">✓ every recipe file parsed</div>`;
+  renderGuard();
   renderHarness();
 }
+function renderGuard(){
+  const g = (st.doctor && st.doctor.safeagents) || null; if (!g) return;
+  $("#docgmeta").textContent = g.installed ? (g.enabled ? "on" : "installed · off") : "not installed";
+  const state = g.enabled ? (g.installed ? "on — harness entries point at the guard" : "enabled, but the binary is missing: harness entries fall back to the servers") : "off";
+  $("#docguard").innerHTML = [
+    ["state", state],
+    ["binary", g.binary || "not installed"],
+    ["mode", g.log_only ? "log-only (journal only)" : "enforce (blocks)"],
+    ["ports", `${g.port_base}-${(g.port_base || 0) + 999}`],
+    ["journal", `${g.calls || 0} call(s) · ${g.journal || "?"}`],
+  ].map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join("");
+  $("#docgnote").textContent = g.installed ? "" : g.install;
+  $("#docginstall").classList.toggle("hidden", !!g.installed);
+  $("#docgon").classList.toggle("hidden", !!g.enabled);
+  $("#docgoff").classList.toggle("hidden", !g.enabled);
+}
+$("#docginstall").onclick = async e => {
+  const b = e.currentTarget; b.disabled = true; b.textContent = "installing…";
+  try { const j = await api("safeagents/install", {method:"POST", body:"{}"}); toast(j.message); await refreshDoctor(); }
+  catch (err) { toast(err.message, false); }
+  finally { b.disabled = false; b.textContent = "⤓ Install safeagents"; }
+};
+$("#docgon").onclick = async () => {
+  try { const j = await api("safeagents/on", {method:"POST", body:"{}"}); toast(j.message); await refreshDoctor(); }
+  catch (e) { toast(e.message, false); }
+};
+$("#docgoff").onclick = async () => {
+  try { const j = await api("safeagents/off", {method:"POST", body:"{}"}); toast(j.message); await refreshDoctor(); }
+  catch (e) { toast(e.message, false); }
+};
 function renderHarness(){
   const h = st.harness; if (!h) return;
   const rows = h.harnesses || [];
@@ -1870,7 +1973,7 @@ if (params.get("logs")) openLogs(params.get("logs"));
 if (params.get("themes") === "open") setTimeout(() => $("#thbtn").click(), 300);
 loadThemes(); refresh(); refreshHosts(); refreshTopo();
 showTab(params.get("tab") || "deck", false);
-setInterval(() => { if (!document.hidden) { refresh(); refreshHosts(); } }, 2500);
+setInterval(() => { if (!document.hidden) { refresh(); refreshHosts(); if (activeTab === "guards") refreshGuards(); } }, 2500);
 setInterval(() => { if (!document.hidden) refreshTopo(); }, 20000);
 if (params.get("runon")) { const [ref, host] = params.get("runon").split("@"); setTimeout(() => runOn(ref, host), 900); }
 </script>

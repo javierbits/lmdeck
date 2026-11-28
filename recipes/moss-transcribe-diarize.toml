@@ -1,0 +1,62 @@
+# vLLM implements this checkpoint natively
+# (`MossTranscribeDiarizeForConditionalGeneration`: transcription-only,
+# diarized transcription), so no custom package is needed: the stock
+# `vllm/vllm-openai` image serves it, as the model card's vLLM guide shows.
+# Model card: https://huggingface.co/OpenMOSS-Team/MOSS-Transcribe-Diarize
+schema = 1
+display_name = "MOSS-Transcribe-Diarize 0.9B (BF16, vLLM)"
+description = "OpenMOSS MOSS-Transcribe-Diarize 0.9B on vLLM in Docker: single-pass long-form transcription with speaker labels (timestamps, [S01] ids, 50+ languages) at /v1/audio/transcriptions. ~1.9 GB BF16. Not a chat model."
+tags = ["moss", "openmoss", "asr", "diarization", "transcription", "audio", "speech", "multilingual", "bf16", "dgx-spark"]
+
+[model]
+repo = "OpenMOSS-Team/MOSS-Transcribe-Diarize"
+# No `files`: the whole repo is 1.9 GB of weights plus the remote code,
+# tokenizer and processor files vLLM's processor loads.
+size_gb = 1.9
+
+[quant]
+format = "bf16"
+bits = 16.0
+
+[engine]
+name = "vllm"
+port = 8060
+# Output tokens, not audio length: vLLM chunks the audio. 32K covers a
+# multi-hour diarized transcript; raise it for very long recordings.
+ctx = 32768
+image = "vllm/vllm-openai:v0.32.0"
+args = [
+  # The model ships `custom_code` configs (auto_map) and needs them.
+  "--trust-remote-code",
+  # The audio path is memory-heavy for one request; 4 in flight is plenty for
+  # a Spark and keeps the KV cache from being sliced too thin.
+  "--max-num-seqs", "4",
+  # Pin the KV cache instead of letting vLLM profile it: deterministic memory,
+  # and vLLM refuses to start when free memory moves while it profiles (other
+  # models sharing the Spark). 6 GiB holds a full 32K-token request.
+  "--kv-cache-memory-bytes", "6G",
+  # With the KV size pinned, this only gates the free-memory requirement at
+  # startup (5% of a Spark's 123 GB, ~6 GB), so MOSS loads next to a 100 GB
+  # LLM. It does not cap the model.
+  "--gpu-memory-utilization", "0.05",
+  # No torch.compile/CUDA graphs: faster and leaner startup for a service
+  # that is started on demand, and avoids compilation memory.
+  "--enforce-eager",
+]
+
+[engine.env]
+# vLLM forks its engine process by default; on GB10 the forked child cannot
+# create its CUDA context once the frontend has warmed up the audio
+# processor (`cuDevicePrimaryCtxRetain` returns out of memory). Spawning a
+# fresh process avoids that.
+VLLM_WORKER_MULTIPROC_METHOD = "spawn"
+
+[hardware]
+min_memory_gb = 8
+accelerator = ["nvidia"]
+os = ["linux"]
+# BF16 needs Ampere or newer (the 0.9B checkpoint is BF16 only).
+min_compute_capability = "8.0"
+
+[harness]
+chat = false

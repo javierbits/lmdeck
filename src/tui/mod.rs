@@ -5,6 +5,7 @@
 //! because a stop can wait out a 20 s grace period.
 
 pub mod app;
+pub mod guardsview;
 pub mod hostsview;
 pub mod statsview;
 pub mod theme;
@@ -173,6 +174,8 @@ enum Msg {
     },
     /// The latest lmdeck release, when newer than this build.
     Update(Option<String>),
+    /// The Guards tab's journal rows.
+    Guards(Vec<crate::safeagents::Call>),
 }
 
 enum Work {
@@ -183,11 +186,15 @@ type Job = Box<dyn FnOnce(&Deck) -> Result<String> + Send>;
 
 const REFRESH: Duration = Duration::from_secs(2);
 const LOG_POLL: Duration = Duration::from_millis(400);
+/// How often the Guards tab re-reads the journals.
+const GUARDS_EVERY: Duration = Duration::from_secs(3);
 
 fn initial_app(opts: &Options, deck: &Deck) -> Result<App> {
     let mut app = App { nerd: opts.nerd, show_all: opts.all, ..App::default() };
     let p = crate::theme::resolve(opts.theme.as_deref(), deck.cfg.theme.as_deref())?;
     app.theme = theme::by_name(p.slug).unwrap_or(0);
+    app.safeagents = deck.cfg.safeagents.enabled;
+    app.guards = crate::safeagents::calls(&deck.paths);
     if opts.picker {
         app.open_theme_picker();
     }
@@ -239,6 +246,16 @@ pub fn run(deck: Deck, opts: Options) -> Result<()> {
             std::thread::sleep(TOPO_EVERY);
         });
     }
+    // The Guards tab's journal rows: a few small files, but off the UI thread.
+    {
+        let (paths, tx) = (deck.paths.clone(), msg_tx.clone());
+        std::thread::spawn(move || loop {
+            if tx.send(Msg::Guards(crate::safeagents::calls(&paths))).is_err() {
+                break;
+            }
+            std::thread::sleep(GUARDS_EVERY);
+        });
+    }
 
     let mut app = initial_app(&opts, &deck)?;
     let mut terminal = ratatui::init();
@@ -284,6 +301,10 @@ pub fn run(deck: Deck, opts: Options) -> Result<()> {
                         }
                     }
                     Msg::Topology(t) => app.topology = Some(*t),
+                    Msg::Guards(calls) => {
+                        app.guards = calls;
+                        app.guards_cursor = app.guards_cursor.min(app.guards.len().saturating_sub(1));
+                    }
                     Msg::Plans { reference, rows } => app.set_plans(&reference, rows),
                     Msg::RemoteLogs { host, name, lines } => {
                         remote_inflight = false;

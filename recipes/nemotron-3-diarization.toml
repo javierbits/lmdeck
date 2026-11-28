@@ -1,0 +1,44 @@
+# NVIDIA's speaker diarization model ("who spoke when", up to 8 speakers),
+# served by NeMo-Speech.cpp. lmdeck does not manage that runtime:
+#   curl -fsSL https://github.com/NVIDIA/NeMo-Speech.cpp/raw/main/scripts/install.sh | sh
+# puts `nemo-speech` in ~/.local/bin. Run `lmdeck pull` for the GGUF, then
+# `lmdeck use`. Not a chat model: `[harness] chat = false` keeps it out of
+# harness sync. The server answers the OpenAI-style routes
+# `GET /v1/models` and `POST /v1/audio/diarizations` (JSON body with an audio
+# upload or path), plus `GET /ready` and the embedded playground at `/`.
+schema = 1
+display_name = "Nemotron 3 Diarization (Q8_0, NeMo-Speech.cpp)"
+description = "NVIDIA Nemotron 3 Diarization on NeMo-Speech.cpp: 8-speaker diarization, streaming or offline, over the diarization HTTP API. ~107 MB. Needs the nemo-speech runtime; not a chat model."
+tags = ["nemotron", "nemotron-3", "nvidia", "diarization", "speech", "audio", "gguf", "small", "dgx-spark"]
+
+[model]
+repo = "nvidia/Nemotron-3-Diarization"
+# The only artifact this runtime loads; the .nemo and safetensors files are for
+# the NeMo/Transformers paths, and lmdeck does not fetch them.
+files = ["Nemotron-3-Diarization.q8_0.gguf"]
+size_gb = 0.11
+
+[quant]
+format = "gguf"
+label = "Q8_0"
+
+[engine]
+name = "custom"
+port = 8091
+ready_timeout = 300
+# `{model_dir}` is where `lmdeck pull` put the GGUF; NeMo-Speech.cpp takes a
+# local path, so the weights stay in one cache. `--no-ui` drops the playground.
+command = [
+  "nemo-speech", "serve",
+  "--diar-model", "{model_dir}/Nemotron-3-Diarization.q8_0.gguf",
+  "--host", "{host}",
+  "--port", "{port}",
+]
+
+[hardware]
+min_memory_gb = 2
+os = ["linux", "macos"]
+accelerator = ["nvidia", "apple", "cpu"]
+
+[harness]
+chat = false

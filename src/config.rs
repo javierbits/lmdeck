@@ -50,6 +50,10 @@ pub struct Config {
     /// lmdeck points at served models.
     #[serde(default, skip_serializing_if = "HarnessConfig::is_default")]
     pub harness: HarnessConfig,
+    /// `[safeagents]`: put a safeagents tool-call guard in front of every
+    /// served model and point the harnesses at it.
+    #[serde(default, skip_serializing_if = "SafeagentsConfig::is_default")]
+    pub safeagents: SafeagentsConfig,
     /// `[setup]`: first-run wizard bookkeeping.
     #[serde(default, skip_serializing_if = "SetupConfig::is_default")]
     pub setup: SetupConfig,
@@ -261,6 +265,96 @@ impl HarnessConfig {
     }
 }
 
+/// `[safeagents]` in config.toml: lmdeck starts one
+/// [safeagents](https://github.com/huggingface/safeagents) proxy per served
+/// model and writes the proxies' loopback URLs into the harness configs. See
+/// [`crate::safeagents`]. Off by default.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SafeagentsConfig {
+    /// Point the harnesses at a per-lane safeagents proxy instead of the model
+    /// server, and keep those proxies running alongside the servers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub enabled: bool,
+    /// Report flagged tool calls without changing responses (`--log-only`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub log_only: bool,
+    /// Findings at or above this severity are blocked (`--block-severity`):
+    /// low, medium, high or critical.
+    #[serde(default = "default_block_severity")]
+    pub block_severity: String,
+    /// Hosts tool calls may reach even when the conversation never mentions
+    /// them (`--allow-host`, one per entry).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow_hosts: Vec<String>,
+    /// The proxies listen on loopback ports from here (default 10000). Every
+    /// served model gets its own port, derived from its upstream.
+    #[serde(default = "default_proxy_port_base")]
+    pub port_base: u16,
+    /// Optional decision model for milder findings (`--judge-url`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judge_url: Option<String>,
+    /// Model name sent to the judge (`--judge-model`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub judge_model: Option<String>,
+}
+
+fn default_block_severity() -> String {
+    "high".into()
+}
+
+fn default_proxy_port_base() -> u16 {
+    crate::safeagents::DEFAULT_PORT_BASE
+}
+
+impl Default for SafeagentsConfig {
+    fn default() -> Self {
+        SafeagentsConfig {
+            enabled: false,
+            log_only: false,
+            block_severity: default_block_severity(),
+            allow_hosts: Vec::new(),
+            port_base: default_proxy_port_base(),
+            judge_url: None,
+            judge_model: None,
+        }
+    }
+}
+
+impl SafeagentsConfig {
+    pub fn is_default(&self) -> bool {
+        *self == SafeagentsConfig::default()
+    }
+
+    /// The proxy options for `safeagents start`, shared by the status view and
+    /// the spawn path. Rejects a severity safeagents doesn't know.
+    pub fn options(&self) -> Result<Vec<String>> {
+        const SEVERITIES: [&str; 4] = ["low", "medium", "high", "critical"];
+        let severity = self.block_severity.trim().to_lowercase();
+        if !SEVERITIES.contains(&severity.as_str()) {
+            anyhow::bail!("block_severity is low, medium, high or critical (got '{}')", self.block_severity);
+        }
+        let mut opts = vec![];
+        if self.log_only {
+            opts.push("--log-only".to_string());
+        }
+        opts.push("--block-severity".to_string());
+        opts.push(severity);
+        for host in &self.allow_hosts {
+            opts.push("--allow-host".to_string());
+            opts.push(host.clone());
+        }
+        if let Some(url) = &self.judge_url {
+            opts.push("--judge-url".to_string());
+            opts.push(url.clone());
+            if let Some(model) = &self.judge_model {
+                opts.push("--judge-model".to_string());
+                opts.push(model.clone());
+            }
+        }
+        Ok(opts)
+    }
+}
+
 /// Explicit locations for engines that are not on `$PATH`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct EngineOverrides {
@@ -324,6 +418,7 @@ impl Default for Config {
             weights: WeightsConfig::default(),
             index: IndexConfig::default(),
             harness: HarnessConfig::default(),
+            safeagents: SafeagentsConfig::default(),
             stats: StatsConfig::default(),
         }
     }
@@ -388,7 +483,34 @@ impl Config {
         Ok(file)
     }
 
-    /// Saves `[harness]` (replacing any existing one) without touching the
+    /// Saves `[safeagents]` (replacing any existing one) without touching the
+    /// rest of the file: comments and other settings stay as they are.
+    pub fn save_safeagents(paths: &Paths, sa: &SafeagentsConfig) -> Result<PathBuf> {
+        let quoted = |s: &str| toml::Value::String(s.to_string()).to_string();
+        let mut body = format!("enabled = {}\n", sa.enabled);
+        if sa.log_only {
+            body.push_str("log_only = true\n");
+        }
+        if sa.block_severity != default_block_severity() {
+            body.push_str(&format!("block_severity = {}\n", quoted(&sa.block_severity)));
+        }
+        if !sa.allow_hosts.is_empty() {
+            let list: Vec<String> = sa.allow_hosts.iter().map(|s| quoted(s)).collect();
+            body.push_str(&format!("allow_hosts = [{}]\n", list.join(", ")));
+        }
+        if sa.port_base != default_proxy_port_base() {
+            body.push_str(&format!("port_base = {}\n", sa.port_base));
+        }
+        if let Some(url) = &sa.judge_url {
+            body.push_str(&format!("judge_url = {}\n", quoted(url)));
+        }
+        if let Some(model) = &sa.judge_model {
+            body.push_str(&format!("judge_model = {}\n", quoted(model)));
+        }
+        Self::save_table(paths, "safeagents", &body)
+    }
+
+    /// Saves `[setup]` (replacing any existing one) without touching the
     /// rest of the file: comments and other settings stay as they are.
     pub fn save_harness(paths: &Paths, harness: &HarnessConfig) -> Result<PathBuf> {
         let mut body = format!("asked = {}\n", harness.asked);
@@ -574,6 +696,32 @@ mod tests {
         assert!(c.harness.hub);
         assert_eq!(c.engines.tabbyapi_dir.as_deref(), Some("~/t"));
     }
+
+    #[test]
+    fn safeagents_table_round_trips_and_is_off_by_default() {
+        let d = tempfile::tempdir().unwrap();
+        let paths = Paths { config_dir: d.path().into(), cache_dir: d.path().join("c"), state_dir: d.path().join("s") };
+        assert!(Config::default().safeagents.is_default());
+        assert!(Config::load(&paths).unwrap().safeagents.is_default());
+        let sa = SafeagentsConfig {
+            enabled: true,
+            log_only: true,
+            block_severity: "medium".into(),
+            allow_hosts: vec!["10.100.132.2".into()],
+            port_base: 10_500,
+            judge_url: Some("http://127.0.0.1:8157/v1".into()),
+            judge_model: Some("javi0.4-2b".into()),
+        };
+        Config::save_safeagents(&paths, &sa).unwrap();
+        let loaded = Config::load(&paths).unwrap();
+        assert_eq!(loaded.safeagents, sa);
+        // Off is written explicitly so toggling back leaves a readable table.
+        Config::save_safeagents(&paths, &SafeagentsConfig::default()).unwrap();
+        let text = fs::read_to_string(paths.config_file()).unwrap();
+        assert!(text.contains("[safeagents]\nenabled = false\n"), "{text}");
+        assert!(Config::load(&paths).unwrap().safeagents.is_default());
+    }
+
     #[test]
     fn table_writes_refuse_a_newer_schema() {
         let d = tempfile::tempdir().unwrap();

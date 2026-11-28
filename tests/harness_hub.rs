@@ -29,6 +29,7 @@ fn lane(name: &str, host: &str) -> Lane {
         vision: false,
         remote: true,
         chat: true,
+        via: None,
     }
 }
 

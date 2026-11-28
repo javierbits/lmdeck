@@ -145,3 +145,19 @@ description = "Mia's GLM-5.3-Flash EXL3 4 bpw on two DGX Sparks (TP2) via the 11
 size_gb = 193.0  # ~180 GiB checkpoint (repo README)
 recipe = "recipes/glm-5.3-flash-2x-spark-tensorfold.toml"
 tags = { engine = "tensorfold", model = "GLM-5.3-Flash", family = "glm", quant = "exl3", sparks = 2 }
+
+[[entry]]
+name = "nemotron-3-diarization"
+repo = "https://huggingface.co/nvidia/Nemotron-3-Diarization"
+description = "NVIDIA Nemotron 3 Diarization (8 speakers, streaming or offline) served by NeMo-Speech.cpp on one machine: ~107 MB Q8_0 GGUF, not a chat model."
+size_gb = 0.11  # Nemotron-3-Diarization.q8_0.gguf (HF API)
+recipe = "recipes/nemotron-3-diarization.toml"
+tags = { engine = "nemo-speech", model = "Nemotron 3 Diarization", family = "nemotron", quant = "q8_0", sparks = 1 }
+
+[[entry]]
+name = "moss-transcribe-diarize"
+repo = "https://huggingface.co/OpenMOSS-Team/MOSS-Transcribe-Diarize"
+description = "OpenMOSS MOSS-Transcribe-Diarize 0.9B on vLLM in Docker: single-pass long-form transcription and speaker diarization with timestamps, 50+ languages. Not a chat model."
+size_gb = 1.9  # BF16 safetensors (HF API)
+recipe = "recipes/moss-transcribe-diarize.toml"
+tags = { engine = "vllm", model = "MOSS-Transcribe-Diarize", family = "moss", quant = "bf16", sparks = 1 }

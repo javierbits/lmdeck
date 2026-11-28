@@ -18,10 +18,12 @@ pub enum Tab {
     Machine,
     Sources,
     Stats,
+    Guards,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [Tab::Deck, Tab::Hosts, Tab::Topology, Tab::Machine, Tab::Sources, Tab::Stats];
+    pub const ALL: [Tab; 7] =
+        [Tab::Deck, Tab::Hosts, Tab::Topology, Tab::Machine, Tab::Sources, Tab::Stats, Tab::Guards];
 
     pub fn title(self) -> &'static str {
         match self {
@@ -31,6 +33,7 @@ impl Tab {
             Tab::Machine => "Machine",
             Tab::Sources => "Sources",
             Tab::Stats => "Stats",
+            Tab::Guards => "Guards",
         }
     }
 
@@ -143,6 +146,11 @@ pub struct App {
     /// This machine first, then every `hosts.toml` entry.
     pub hosts: Vec<HostView>,
     pub host_cursor: usize,
+    /// Whether `[safeagents] enabled` (the Guards tab's empty state).
+    pub safeagents: bool,
+    /// The Guards tab: journal entries, newest first, refreshed off-thread.
+    pub guards: Vec<crate::safeagents::Call>,
+    pub guards_cursor: usize,
     /// Highlighted row in the theme picker.
     pub theme_cursor: usize,
     /// The theme to go back to when the picker is cancelled.
@@ -192,6 +200,9 @@ impl Default for App {
             quit: false,
             hosts: vec![],
             host_cursor: 0,
+            safeagents: false,
+            guards: vec![],
+            guards_cursor: 0,
             theme_cursor: 0,
             theme_before: 0,
             topology: None,
@@ -348,6 +359,8 @@ impl App {
     fn clamp(&mut self) {
         let n = self.visible().len();
         self.cursor = if n == 0 { 0 } else { self.cursor.min(n - 1) };
+        let g = self.guards.len();
+        self.guards_cursor = if g == 0 { 0 } else { self.guards_cursor.min(g - 1) };
     }
 
     fn query_mut(&mut self) -> &mut String {
@@ -507,6 +520,24 @@ impl App {
         Action::None
     }
 
+    /// Guards-tab keys: walk the journal, newest first.
+    fn guards_key(&mut self, k: KeyEvent) -> Option<Action> {
+        let n = self.guards.len().max(1) as isize;
+        let mut step = |delta: isize| {
+            self.guards_cursor = (self.guards_cursor as isize + delta).clamp(0, n - 1) as usize;
+        };
+        match k.code {
+            KeyCode::Down | KeyCode::Char('j') => step(1),
+            KeyCode::Up | KeyCode::Char('k') => step(-1),
+            KeyCode::PageDown => step(10),
+            KeyCode::PageUp => step(-10),
+            KeyCode::Home | KeyCode::Char('g') => step(-n),
+            KeyCode::End | KeyCode::Char('G') => step(n),
+            _ => return None,
+        }
+        Some(Action::None)
+    }
+
     /// Stats-tab keys: walk the activity calendar day by day or week by week.
     fn stats_key(&mut self, k: KeyEvent) -> Option<Action> {
         let today = crate::usage::today();
@@ -620,6 +651,11 @@ impl App {
                 return a;
             }
         }
+        if self.tab == Tab::Guards && !self.logs_max {
+            if let Some(a) = self.guards_key(k) {
+                return a;
+            }
+        }
         match k.code {
             KeyCode::Char('q') => {
                 self.quit = true;
@@ -718,7 +754,11 @@ impl App {
             KeyCode::Char('?') => self.mode = Mode::Help,
             KeyCode::Tab => self.tab = Tab::ALL[(self.tab.index() + 1) % Tab::ALL.len()],
             KeyCode::BackTab => self.tab = Tab::ALL[(self.tab.index() + Tab::ALL.len() - 1) % Tab::ALL.len()],
-            KeyCode::Char(c @ '1'..='6') => self.tab = Tab::ALL[(c as u8 - b'1') as usize],
+            KeyCode::Char(c @ '1'..='7') => {
+                if let Some(tab) = Tab::ALL.get((c as u8 - b'1') as usize) {
+                    self.tab = *tab;
+                }
+            }
             _ => {}
         }
         self.clamp();

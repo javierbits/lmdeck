@@ -10,6 +10,8 @@
 //! - `GET  /api/logs/{recipe}/stream`  Server-Sent Events, one `data:` per line
 //! - `GET  /api/telemetry[?history=1&since=<unix ms>]`  this machine, live
 //! - `GET  /api/usage`                  this machine's usage statistics (opt-in recording)
+//! - `GET  /api/guards`               the safeagents journal: flagged tool calls, with
+//!   the lane and harnesses they came through
 //! - `GET  /api/hosts`                 this machine plus every `hosts.toml` entry
 //!
 //! - `GET  /api/weights` · `/api/weights/files?repo=&revision=`  this machine's weights
@@ -36,6 +38,7 @@
 //! - `POST /api/host/{add,sync,remove/{name}}`           hosts.toml, plus `lmdeck host sync`
 //! - `POST /api/harness/{enable,disable,sync,hosts,export,hub}`  harness settings
 //! - `POST /api/engine/install/{engine}`  managed engine install (llama.cpp)
+//! - `POST /api/safeagents/{install,on,off}`  install the guard, or point the harnesses at it / back at the servers
 //! - `POST /api/stop-all`              stop every server this machine started
 //! - `POST /api/outdated` `{"fetch":true}`  re-check wrapped recipes now
 //!
@@ -382,6 +385,15 @@ fn handle(st: &State, mut req: Request) {
                     "models_dir": deck.cfg.models_dir(), "hf_cache": crate::models::hf_cache_dir(),
                 });
                 let ups = crate::updates::Settings::from(&deck.cfg);
+                let sa = &deck.cfg.safeagents;
+                let guard = json!({
+                    "enabled": sa.enabled, "installed": crate::safeagents::installed(),
+                    "binary": crate::safeagents::binary_path().map(|p| p.display().to_string()),
+                    "log_only": sa.log_only, "port_base": sa.port_base,
+                    "journal": crate::safeagents::journal_dir(&deck.paths).display().to_string(),
+                    "calls": crate::safeagents::calls(&deck.paths).len(),
+                    "install": crate::safeagents::INSTALL_CMD,
+                });
                 json_reply(
                     req,
                     200,
@@ -391,7 +403,8 @@ fn handle(st: &State, mut req: Request) {
                             "updates": {"enabled": ups.enabled, "ttl_s": ups.ttl.as_secs(),
                                         "timeout_s": ups.timeout.as_secs()},
                             "stats_recording": deck.cfg.stats.record,
-                            "accept_recipes": deck.cfg.serve.accept_recipes}),
+                            "accept_recipes": deck.cfg.serve.accept_recipes,
+                            "safeagents": guard}),
                 )
             }
             "sources" => json_reply(req, 200, &json!(st.snapshot().sources)),
@@ -409,6 +422,11 @@ fn handle(st: &State, mut req: Request) {
             "usage" => {
                 let usage = crate::usage::view(&st.deck().paths, st.deck().cfg.stats.record);
                 json_reply(req, 200, &json!(usage))
+            }
+            "guards" => {
+                let calls = crate::safeagents::calls(&st.deck().paths);
+                let cfg = &st.deck().cfg.safeagents;
+                json_reply(req, 200, &json!({"enabled": cfg.enabled, "log_only": cfg.log_only, "calls": calls}))
             }
             "browse" => browse_reply(st, req, &query),
             "outdated" => outdated_reply(st, req, &query),
@@ -1113,6 +1131,43 @@ fn post_more(st: &State, req: Request, api: &str, body: &str) -> Option<Request>
                     Ok(json!({"ok": true, "engine": "llama.cpp", "binary": bin,
                         "version": v, "lines": lines,
                         "message": format!("installed llama.cpp {}", v.clone().unwrap_or_default())}))
+                })() {
+                    Ok(v) => {
+                        json_reply(req, 200, &v);
+                        None
+                    }
+                    Err(e) => {
+                        error(req, 409, &format!("{e:#}"));
+                        None
+                    }
+                };
+            }
+            if let Some(verb) = api.strip_prefix("safeagents/") {
+                let deck = st.deck();
+                return match (|| -> Result<Value> {
+                    match verb {
+                        "install" => {
+                            crate::safeagents::install()?;
+                            let bin =
+                                crate::safeagents::binary_path().map(|p| p.display().to_string()).unwrap_or_default();
+                            Ok(json!({"ok": true, "installed": true, "binary": bin,
+                                "message": "installed safeagents — turn the guard on to point the harnesses at it"}))
+                        }
+                        "on" | "off" => {
+                            let mut sa = deck.cfg.safeagents.clone();
+                            sa.enabled = verb == "on";
+                            sa.options()?;
+                            if sa.enabled && !crate::safeagents::installed() {
+                                anyhow::bail!("safeagents is not installed — install it first");
+                            }
+                            crate::config::Config::save_safeagents(&deck.paths, &sa)?;
+                            let cfg = crate::config::Config { safeagents: sa, ..deck.cfg.clone() };
+                            let note = crate::harness::sync_note(&deck.paths, &cfg);
+                            st.reload()?;
+                            Ok(json!({"ok": true, "message": format!("safeagents {verb}{note}")}))
+                        }
+                        other => anyhow::bail!("unknown safeagents action '{other}' (install, on, off)"),
+                    }
                 })() {
                     Ok(v) => {
                         json_reply(req, 200, &v);

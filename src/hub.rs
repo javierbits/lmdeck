@@ -270,7 +270,7 @@ impl Push {
         let pushed = Pushed { from: self.from, at: now_secs(), lanes, names };
         held.write_json(&Pushed::path(paths), &pushed)?;
         let (lanes, managed) = crate::harness::wanted(paths, cfg);
-        let synced = crate::harness::write(cfg, &lanes, &managed, &held);
+        let synced = crate::harness::write(paths, cfg, &lanes, &managed, &held);
         Ok(format!("{summary}{}", Report { synced, ..Default::default() }.note()))
     }
 }
@@ -414,7 +414,7 @@ impl<'a> Hub<'a> {
         last.hosts = std::mem::take(&mut last.hosts).after(polled);
         let (lanes, managed) = crate::harness::lane_sources_with(self.paths, self.cfg, last.hosts.lanes());
         let synced = if fresh || last.lanes != lanes {
-            let synced = crate::harness::write(self.cfg, &lanes, &managed, &held);
+            let synced = crate::harness::write(self.paths, self.cfg, &lanes, &managed, &held);
             (last.lanes, last.took) = (lanes, BTreeSet::new());
             synced
         } else {

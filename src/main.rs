@@ -10,7 +10,7 @@ use std::time::Duration;
 use lmdeck::catalog::{self, Catalog, BUILTIN, DECK};
 use lmdeck::checkout;
 use lmdeck::compat::{self, Level, Report};
-use lmdeck::config::{Config, SourceEntry};
+use lmdeck::config::{Config, SafeagentsConfig, SourceEntry};
 use lmdeck::deck::{self, listed, memory_need_gb, resolve, status_word, Deck};
 use lmdeck::engine::{self, Inventory, PlanCtx};
 use lmdeck::fabric;
@@ -169,6 +169,11 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<HarnessCmd>,
     },
+    /// Put a safeagents tool-call guard in front of every served model and point the harnesses at it.
+    Safeagents {
+        #[command(subcommand)]
+        cmd: Option<SafeagentsCmd>,
+    },
     /// Full-screen dashboard (also what bare `lmdeck` opens in a terminal).
     Tui(TuiArgs),
     /// Serve the web dashboard and JSON API (localhost only by default).
@@ -232,6 +237,18 @@ enum HarnessCmd {
     /// every host in hosts.toml after each start or stop (its serve also
     /// looks for changes made elsewhere): `on` or `off`.
     Hub { on: String },
+}
+
+#[derive(Subcommand)]
+enum SafeagentsCmd {
+    /// Start a proxy per served model and write the proxies' URLs into the
+    /// harness configs (saved as `[safeagents] enabled = true`).
+    On,
+    /// Write the model servers' own URLs again and stop the proxies lmdeck
+    /// started (other safeagents proxies are left alone).
+    Off,
+    /// Whether it is on, how the proxies are configured, and which ones run.
+    Status,
 }
 
 #[derive(Args, Default)]
@@ -573,6 +590,7 @@ fn run(cli: Cli) -> Result<()> {
         Some(Cmd::Doctor { json }) => doctor(&ctx, json),
         Some(Cmd::Engine { cmd }) => engine_cmd(&ctx, cmd),
         Some(Cmd::Harness { cmd }) => harness_cmd(&ctx, cmd),
+        Some(Cmd::Safeagents { cmd }) => safeagents_cmd(&ctx, cmd),
         Some(Cmd::Init { models_dir, force }) => init(ctx, models_dir, force),
         Some(Cmd::Setup) => {
             if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
@@ -601,12 +619,26 @@ fn first_run(ctx: &mut Ctx) {
         h.sync = choice.harnesses;
         h.hosts = choice.hosts;
         h.asked = true;
+        let mut saved = vec![];
         match Config::save_harness(&ctx.paths, &h) {
             Ok(file) => {
                 ctx.cfg.harness = h;
-                println!("{} {}", green("✓"), dim(&format!("saved to {}", file.display())));
+                saved.push(file);
             }
             Err(e) => eprintln!("{} {e:#}", yellow("warning:")),
+        }
+        if let Some(enabled) = choice.safeagents {
+            let sa = SafeagentsConfig { enabled, ..ctx.cfg.safeagents.clone() };
+            match Config::save_safeagents(&ctx.paths, &sa) {
+                Ok(file) => {
+                    ctx.cfg.safeagents = sa;
+                    saved.push(file);
+                }
+                Err(e) => eprintln!("{} {e:#}", yellow("warning:")),
+            }
+        }
+        if let Some(file) = saved.last() {
+            println!("{} {}", green("✓"), dim(&format!("saved to {}", file.display())));
         }
     }
 }
@@ -679,6 +711,7 @@ fn harness_cmd(ctx: &Ctx, c: Option<HarnessCmd>) -> Result<()> {
             if ctx.cfg.harness.opencode_export { green("on") } else { dim("off") }
         );
         println!("{} {}", dim("hub:"), if ctx.cfg.harness.hub { green("on") } else { dim("off") });
+        println!("{} {}", dim("safeagents:"), if ctx.cfg.safeagents.enabled { green("on") } else { dim("off") });
         if let Some(p) = lmdeck::hub::Pushed::load(&ctx.paths).filter(|_| !ctx.cfg.harness.hub) {
             let age = human_duration(now_secs().saturating_sub(p.at));
             println!("{} {} model(s) from {} ({age} ago)", dim("pushed here:"), p.lanes.len(), p.from);
@@ -696,24 +729,7 @@ fn harness_cmd(ctx: &Ctx, c: Option<HarnessCmd>) -> Result<()> {
             if report.synced.is_empty() {
                 println!("{}", dim("harness sync is off (LMDECK_NO_SYNC, or none enabled)"));
             }
-            for h in &report.took {
-                println!("{} pushed", dim(&format!("· {h}")));
-            }
-            for m in &report.missed {
-                println!("{} {m}", dim("· push failed:"));
-            }
-            for s in report.synced {
-                let state = if !s.installed {
-                    "not installed"
-                } else if let Some(e) = &s.error {
-                    e
-                } else if s.changed {
-                    "updated"
-                } else {
-                    "unchanged"
-                };
-                println!("{} {state}", dim(&format!("· {}", s.id)));
-            }
+            print_sync_report(&report);
         }
         Some(HarnessCmd::Enable { name }) => {
             let h = lmdeck::harness::known(&name)
@@ -815,6 +831,114 @@ fn harness_cmd(ctx: &Ctx, c: Option<HarnessCmd>) -> Result<()> {
         None => list_view(ctx)?,
     }
     Ok(())
+}
+
+fn print_sync_report(report: &lmdeck::hub::Report) {
+    for h in &report.took {
+        println!("{} pushed", dim(&format!("· {h}")));
+    }
+    for m in &report.missed {
+        println!("{} {m}", dim("· push failed:"));
+    }
+    for s in &report.synced {
+        let state = if !s.installed {
+            "not installed"
+        } else if let Some(e) = &s.error {
+            e
+        } else if s.changed {
+            "updated"
+        } else {
+            "unchanged"
+        };
+        println!("{} {state}", dim(&format!("· {}", s.id)));
+    }
+}
+
+/// `lmdeck safeagents`: one tool-call guard per served model (`[safeagents]`).
+fn safeagents_cmd(ctx: &Ctx, c: Option<SafeagentsCmd>) -> Result<()> {
+    match c {
+        Some(SafeagentsCmd::On) => safeagents_toggle(ctx, true),
+        Some(SafeagentsCmd::Off) => safeagents_toggle(ctx, false),
+        None | Some(SafeagentsCmd::Status) => safeagents_status(ctx),
+    }
+}
+
+fn safeagents_toggle(ctx: &Ctx, on: bool) -> Result<()> {
+    let mut sa = ctx.cfg.safeagents.clone();
+    sa.enabled = on;
+    sa.options()?;
+    if on && !lmdeck::safeagents::installed() {
+        bail!(
+            "safeagents is not on PATH (install: curl -LsSf \
+             https://raw.githubusercontent.com/huggingface/safeagents/main/scripts/install.sh | sh)"
+        );
+    }
+    Config::save_safeagents(&ctx.paths, &sa)?;
+    let cfg = Config { safeagents: sa.clone(), ..ctx.cfg.clone() };
+    println!(
+        "{} safeagents {}: harness configs get {} (ports {})",
+        green("✓"),
+        if on { "on" } else { "off" },
+        if on { "a proxy per served model" } else { "the model servers' own URLs" },
+        safeagents_ports(&sa)
+    );
+    let report = lmdeck::hub::Hub::new(&ctx.paths, &cfg).sync();
+    if report.synced.is_empty() {
+        println!("{}", dim("harness sync is off (LMDECK_NO_SYNC, or no harness enabled)"));
+    }
+    print_sync_report(&report);
+    for p in lmdeck::safeagents::running(&ctx.paths) {
+        println!("{}", dim(&format!("· 127.0.0.1:{} -> {} (id {})", p.listen, p.upstream, p.id)));
+    }
+    Ok(())
+}
+
+fn safeagents_status(ctx: &Ctx) -> Result<()> {
+    let sa = &ctx.cfg.safeagents;
+    println!("{} {}", dim("safeagents:"), if sa.enabled { green("on") } else { dim("off") });
+    println!(
+        "{} {}",
+        dim("installed:"),
+        if lmdeck::safeagents::installed() {
+            green("yes")
+        } else {
+            red("no — curl -LsSf …/safeagents/main/scripts/install.sh | sh")
+        }
+    );
+    println!(
+        "{} {}",
+        dim("mode:"),
+        if sa.log_only { "log-only (flagged calls are reported, not blocked)" } else { "enforce" }
+    );
+    println!("{} {}", dim("block severity:"), sa.block_severity);
+    println!(
+        "{} {}",
+        dim("extra allowed hosts:"),
+        if sa.allow_hosts.is_empty() { dim("none (safeagents' defaults)") } else { sa.allow_hosts.join(", ") }
+    );
+    println!("{} {}", dim("port range:"), safeagents_ports(sa));
+    match (&sa.judge_url, &sa.judge_model) {
+        (Some(url), model) => {
+            println!("{} {} (model {})", dim("judge:"), url, model.as_deref().unwrap_or("safeagents' default"))
+        }
+        (None, _) => println!("{} {}", dim("judge:"), dim("off (only atif-scan's own findings decide)")),
+    }
+    let journal = lmdeck::safeagents::journal_dir(&ctx.paths);
+    let calls = lmdeck::safeagents::calls(&ctx.paths).len();
+    println!("{} {} call(s) · {}", dim("journal:"), calls, dim(&journal.display().to_string()));
+    let running = lmdeck::safeagents::running(&ctx.paths);
+    if running.is_empty() {
+        println!("{}", dim("no proxies running (lmdeck starts them when a model does)"));
+    }
+    for p in running {
+        println!("{}", dim(&format!("· 127.0.0.1:{} -> {} (id {})", p.listen, p.upstream, p.id)));
+    }
+    Ok(())
+}
+
+/// `10000-10999`.
+fn safeagents_ports(sa: &lmdeck::config::SafeagentsConfig) -> String {
+    format!("{}-{}", sa.port_base, sa.port_base.saturating_add(lmdeck::safeagents::SPAN - 1))
 }
 
 /// The non-local host names in hosts.toml.
@@ -1001,6 +1125,7 @@ fn tui(ctx: Ctx, a: TuiArgs) -> Result<()> {
             "machine" | "doctor" => lmdeck::tui::Tab::Machine,
             "sources" => lmdeck::tui::Tab::Sources,
             "stats" => lmdeck::tui::Tab::Stats,
+            "guards" | "safeagents" => lmdeck::tui::Tab::Guards,
             other => bail!("unknown tab '{other}'"),
         };
         let buf = lmdeck::tui::render_snapshot(&deck, &opts, a.width, a.height, tab)?;
@@ -2774,11 +2899,20 @@ fn doctor(ctx: &Ctx, json_out: bool) -> Result<()> {
             .collect();
         let errors: Vec<_> = cat.errors.iter().map(|(f, e)| json!({"file": f, "error": e})).collect();
         let schemas: Vec<_> = unsupported.iter().map(|(f, e)| json!({"file": f, "error": e})).collect();
+        let guard = json!({
+            "enabled": ctx.cfg.safeagents.enabled, "installed": lmdeck::safeagents::installed(),
+            "binary": lmdeck::safeagents::binary_path().map(|p| p.display().to_string()),
+            "log_only": ctx.cfg.safeagents.log_only, "port_base": ctx.cfg.safeagents.port_base,
+            "journal": lmdeck::safeagents::journal_dir(&ctx.paths).display().to_string(),
+            "calls": lmdeck::safeagents::calls(&ctx.paths).len(),
+            "install": lmdeck::safeagents::INSTALL_CMD,
+        });
         println!(
             "{}",
             serde_json::to_string_pretty(
                 &json!({"version": env!("CARGO_PKG_VERSION"), "schema": lmdeck::schema::CURRENT, "hardware": hw, "inventory": inv,
-                "paths": paths, "recipes": recipes, "recipe_errors": errors, "unsupported_schemas": schemas})
+                "paths": paths, "recipes": recipes, "recipe_errors": errors, "unsupported_schemas": schemas,
+                "safeagents": guard})
             )?
         );
         return Ok(());
@@ -2819,6 +2953,48 @@ fn doctor(ctx: &Ctx, json_out: bool) -> Result<()> {
     }
     if !inv.engine(Engine::LlamaCpp).is_some_and(|s| s.available) && lmdeck::engine_install::current_asset().is_ok() {
         println!("  {} install with `lmdeck engine install llama.cpp` (managed, ~19 MB)", dim("→"));
+    }
+
+    let sa = &ctx.cfg.safeagents;
+    println!("\n{}", bold("agent guard"));
+    match (sa.enabled, lmdeck::safeagents::binary_path()) {
+        (true, Some(bin)) => {
+            let calls = lmdeck::safeagents::calls(&ctx.paths).len();
+            println!(
+                "  {} {:<14} {}",
+                green("✓"),
+                "safeagents",
+                dim(&format!(
+                    "{} · {} · ports {}-{} · {calls} call(s) journaled",
+                    bin.display(),
+                    if sa.log_only { "log-only" } else { "enforce" },
+                    sa.port_base,
+                    sa.port_base.saturating_add(lmdeck::safeagents::SPAN - 1)
+                ))
+            );
+        }
+        (true, None) => {
+            println!(
+                "  {} {:<14} {}",
+                red("✗"),
+                "safeagents",
+                yellow("enabled in config, but not installed — the harnesses fall back to the model servers")
+            );
+            println!("    {} {}", dim("→"), dim(&format!("install: {}", lmdeck::safeagents::INSTALL_CMD)));
+            println!("    {} {}", dim("→"), dim("or turn the guard off: `lmdeck safeagents off`"));
+        }
+        (false, Some(bin)) => println!(
+            "  {} {:<14} {}",
+            dim("·"),
+            "safeagents",
+            dim(&format!("off (lmdeck safeagents on) · {}", bin.display()))
+        ),
+        (false, None) => println!(
+            "  {} {:<14} {}",
+            dim("·"),
+            "safeagents",
+            dim("off, not installed (lmdeck safeagents on offers to install it)")
+        ),
     }
 
     println!("\n{}", bold("paths"));
