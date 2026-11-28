@@ -13,8 +13,8 @@
   - the handover update after it
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass on the Spark (`spark.local`). `add_wraps_a_repo_and_runs_it_detached` in `tests/cli.rs` fails now and then there ("my-server exited during startup"), also when run alone; the test predates these commits and passes on a re-run.
 - macOS CI note: the runners now have Homebrew Python 3.15, and a fresh `python3 -m http.server` there has taken ~40 s to answer. Tests that use it have long ready timeouts, and `free_port()` never hands out the same port twice.
-- Crate `lmdeck` v0.3.0, Rust edition with `rust-version = "1.85"`. 0.1.0-0.3.0 are
-  published on crates.io and as GitHub releases (v0.1.0-v0.3.0).
+- Crate `lmdeck` v0.3.1, Rust edition with `rust-version = "1.85"`. 0.1.0-0.3.1 are
+  published on crates.io and as GitHub releases (v0.1.0-v0.3.1).
 - Nothing has been published to PyPI or npm.
 
 ## What lmdeck is
