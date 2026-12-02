@@ -161,3 +161,9 @@ description = "OpenMOSS MOSS-Transcribe-Diarize 0.9B on vLLM in Docker: single-p
 size_gb = 1.9  # BF16 safetensors (HF API)
 recipe = "recipes/moss-transcribe-diarize.toml"
 tags = { engine = "vllm", model = "MOSS-Transcribe-Diarize", family = "moss", quant = "bf16", sparks = 1 }
+
+[[entry]]
+name = "is-odd"
+repo = "https://github.com/jonschlinkert/is-odd"
+description = "Returns true for odd safe integers (npm is-odd). A JavaScript library, not a server: it ships no start.sh / stop.sh and no weights, so this entry is catalogued for browsing only."
+tags = { model = "is-odd", family = "javascript", other = ["library"] }
