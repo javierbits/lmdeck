@@ -505,6 +505,7 @@ pub const FAMILY_RULES: &[(&str, &[&str])] = &[
     ("MiMo", &["mimo", "xiaomi", "milmmt"]),
     ("MiniMax", &["minimax"]),
     ("Llama", &["llama"]),
+    ("Amazon", &["amazon", "ergo"]),
     ("Mistral", &["mistral", "mixtral", "ministral", "magistral", "voxtral", "pixtral", "codestral", "devstral"]),
     ("Phi", &["phi"]),
     ("Command", &["command-r", "commandr", "aya-", "north-"]),
@@ -857,6 +858,11 @@ min_memory_gb = 4
         assert_eq!(with_name("SenseNova-Loop-9B"), "SenseNova");
         assert_eq!(with_name("InternVL3_5-8B"), "OpenGVLab");
         assert_eq!(with_name("Jamba2-3B"), "AI21");
+        assert_eq!(with_name("Ergo-1.1T-EXL3-v2-2.5bpw"), "Amazon");
+        assert_eq!(
+            fam("[model]\nrepo = \"Amazon-FMR/Ergo-bf16\"\nfiles = [\"a.gguf\"]\n[engine]\nname = \"llama.cpp\"\n"),
+            "Amazon"
+        );
         assert_eq!(with_name("Solar-Open-100B"), "Upstage");
         assert_eq!(with_name("EXAONE-4.5-33B"), "LG AI");
         assert_eq!(with_name("HyperCLOVAX-SEED-Think-32B"), "Naver");
