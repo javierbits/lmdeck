@@ -207,8 +207,8 @@ pills, rounded panels, and a status bar with key hints.
   [Usage statistics](#usage-statistics)): a GitHub-style activity calendar,
   all-time and per-model token totals, the selected day's models, and that
   day's hour-by-hour token profile. On a controller it merges every watched
-  host's own usage (per-host totals in the All time panel). `←→` walks days,
-  `↑↓` weeks, `G` jumps to today.
+  host's own usage (per-host totals in the All time panel). `←→` walks weeks,
+  `↑↓` days, `G` jumps to today.
 
 The screen refreshes every 2 s in the background. Starting, stopping and
 pulling run off the UI thread, so nothing freezes while a server loads.
@@ -235,7 +235,7 @@ at `lmdeck update`.
 | `/` | fuzzy search (`↵` keeps the filter, `esc` clears it) |
 | `f` | only recipes that fit this machine |
 | `a` | deck ↔ every known recipe |
-| `1`–`7`, `tab` | deck · hosts · topology · machine · sources · stats · guards (on Hosts, `↑ ↓` picks a host, `← →` a model on it, `↵`/`s`/`x`/`l` act there; on Stats, `← →` picks a day, `↑ ↓` a week, `G` today; on Guards, `↑ ↓` picks a call) |
+| `1`–`7`, `tab` | deck · hosts · topology · machine · sources · stats · guards (on Hosts, `↑ ↓` picks a host, `← →` a model on it, `↵`/`s`/`x`/`l` act there; on Stats, `← →` picks a week, `↑ ↓` a day, `G` today; on Guards, `↑ ↓` picks a call) |
 | `t` | next theme (saved to config) |
 | `T` | theme picker: `↑ ↓` previews live, `↵` saves, `esc` reverts |
 | `r` | refresh now (re-probes engines) |

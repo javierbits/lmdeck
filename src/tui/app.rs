@@ -549,10 +549,10 @@ impl App {
         let today = crate::usage::today();
         let cur = self.stats_selected_day();
         let moved = match k.code {
-            KeyCode::Left | KeyCode::Char('h') => cur - 1,
-            KeyCode::Right | KeyCode::Char('l') => cur + 1,
-            KeyCode::Up | KeyCode::Char('k') => cur - 7,
-            KeyCode::Down | KeyCode::Char('j') => cur + 7,
+            KeyCode::Left | KeyCode::Char('h') => cur - 7,
+            KeyCode::Right | KeyCode::Char('l') => cur + 7,
+            KeyCode::Up | KeyCode::Char('k') => cur - 1,
+            KeyCode::Down | KeyCode::Char('j') => cur + 1,
             KeyCode::PageUp => cur - 28,
             KeyCode::PageDown => cur + 28,
             KeyCode::Home | KeyCode::Char('g') => today - 364,

@@ -297,7 +297,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             ("?", "help"),
         ],
         _ if app.tab == Tab::Topology => vec![("tab", "view"), ("r", "refresh"), ("?", "help"), ("q", "quit")],
-        _ if app.tab == Tab::Stats => vec![("←→", "day"), ("↑↓", "week"), ("G", "today"), ("?", "help"), ("q", "quit")],
+        _ if app.tab == Tab::Stats => vec![("←→", "week"), ("↑↓", "day"), ("G", "today"), ("?", "help"), ("q", "quit")],
         _ if app.tab == Tab::Guards => {
             let mut h =
                 vec![("↑↓", "call"), ("s", if app.safeagents { "guard off" } else { "guard on" }), ("?", "help")];
