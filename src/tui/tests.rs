@@ -220,10 +220,24 @@ fn stats_tab_draws_the_calendar_models_and_hours() {
     assert!(text.chars().any(|c| matches!(c, '░' | '▒' | '▓' | '█')), "activity cells\n{text}");
     let today = crate::usage::today();
     assert_eq!(a.stats_selected_day(), today);
+    // The calendar is Sunday..Saturday top to bottom, weeks left to right:
+    // horizontal keys walk weeks, vertical keys walk days.
     a.on_key(code(KeyCode::Left));
-    assert_eq!(a.stats_selected_day(), today - 1);
+    assert_eq!(a.stats_selected_day(), today - 7);
     a.on_key(code(KeyCode::Up));
     assert_eq!(a.stats_selected_day(), today - 8);
+    a.on_key(code(KeyCode::Right));
+    assert_eq!(a.stats_selected_day(), today - 1);
+    a.on_key(code(KeyCode::Down));
+    assert_eq!(a.stats_selected_day(), today);
+    a.on_key(key('h'));
+    assert_eq!(a.stats_selected_day(), today - 7);
+    a.on_key(key('l'));
+    assert_eq!(a.stats_selected_day(), today);
+    a.on_key(key('k'));
+    assert_eq!(a.stats_selected_day(), today - 1);
+    a.on_key(key('j'));
+    assert_eq!(a.stats_selected_day(), today);
     a.on_key(key('G'));
     assert_eq!(a.stats_selected_day(), today);
     // A narrow terminal still renders the tab.
